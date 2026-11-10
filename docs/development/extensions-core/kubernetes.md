@@ -56,6 +56,8 @@ Additionally, this extension has the following configuration.
 |`druid.discovery.k8s.periodicListInterval`|`Duration`|Interval between periodic pod listings for node discovery.|PT1M|No|
 |`druid.discovery.k8s.watcherRetryBaseDelay`|`Duration`|Limit on the random wait before retrying after the first failure to list or watch pods. See [Retries](#retries).|PT1S|No|
 |`druid.discovery.k8s.watcherRetryMaxDelay`|`Duration`|Upper limit on the random wait before retrying to list or watch pods, and separately on the extra wait the API server asks for when it throttles a request. A throttled retry can therefore wait up to twice this value. See [Retries](#retries).|PT30S|No|
+|`druid.discovery.k8s.client.connectTimeout`|`Duration`|Timeout for opening a connection to the Kubernetes API server. `PT0S` means no timeout.|PT10S|No|
+|`druid.discovery.k8s.client.readTimeout`|`Duration`|Timeout between bytes read from the Kubernetes API server, for every request except watches. Watches have no read timeout, since they can stay quiet for minutes. `PT0S` means no timeout.|PT0S|No|
 
 ### Retries
 
@@ -103,6 +105,10 @@ With this configuration, a pod must fail its readiness check 3 times in a row (3
 ### Kubernetes API client identity
 
 Requests sent by this extension to the Kubernetes API server use the User-Agent `druid/<version> (<service name>; k8s-discovery; cluster=<clusterIdentifier>)`, for example `druid/33.0.0 (druid/broker; k8s-discovery; cluster=us-west-prod-druid)`. Use it to identify Druid traffic in API server audit logs.
+
+### Kubernetes API client metrics
+
+This extension emits metrics for the requests it sends to the Kubernetes API server, for both node discovery and leader election. See [Kubernetes API client](../../operations/metrics.md#kubernetes-api-client) for the list.
 
 ### Gotchas
 
