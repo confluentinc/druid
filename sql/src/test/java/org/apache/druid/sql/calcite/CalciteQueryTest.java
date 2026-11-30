@@ -12758,7 +12758,11 @@ public class CalciteQueryTest extends BaseCalciteQueryTest
             newScanQueryBuilder()
                 .dataSource(CalciteTests.DATASOURCE3)
                 .intervals(querySegmentSpec(Filtration.eternity()))
-                .virtualColumns(expressionVirtualColumn("v0", "nvl(\"dbl1\",0.5)", ColumnType.DOUBLE))
+                .virtualColumns(expressionVirtualColumn(
+                    "v0",
+                    "case_searched(notnull(\"dbl1\"),\"dbl1\",0.5)",
+                    ColumnType.DOUBLE
+                ))
                 .columns("dim1", "v0")
                 .columnTypes(ColumnType.STRING, ColumnType.DOUBLE)
                 .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
