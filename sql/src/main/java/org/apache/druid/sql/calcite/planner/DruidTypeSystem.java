@@ -63,21 +63,31 @@ public class DruidTypeSystem implements RelDataTypeSystem
   @Override
   public int getDefaultPrecision(final SqlTypeName typeName)
   {
-    return switch (typeName) {
-      case TIME, TIMESTAMP, TIMESTAMP_WITH_LOCAL_TIME_ZONE -> DEFAULT_TIMESTAMP_PRECISION;
-      case DECIMAL -> DEFAULT_DECIMAL_PRECISION;
-      default -> RelDataTypeSystem.DEFAULT.getDefaultPrecision(typeName);
-    };
+    switch (typeName) {
+      case TIME:
+      case TIMESTAMP:
+      case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
+        return DEFAULT_TIMESTAMP_PRECISION;
+      case DECIMAL:
+        return DEFAULT_DECIMAL_PRECISION;
+      default:
+        return RelDataTypeSystem.DEFAULT.getDefaultPrecision(typeName);
+    }
   }
 
   @Override
   public int getMaxPrecision(final SqlTypeName typeName)
   {
-    return switch (typeName) {
-      case TIME, TIMESTAMP, TIMESTAMP_WITH_LOCAL_TIME_ZONE -> DEFAULT_TIMESTAMP_PRECISION;
-      case DECIMAL -> MAX_DECIMAL_PRECISION;
-      default -> RelDataTypeSystem.DEFAULT.getMaxPrecision(typeName);
-    };
+    switch (typeName) {
+      case TIME:
+      case TIMESTAMP:
+      case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
+        return DEFAULT_TIMESTAMP_PRECISION;
+      case DECIMAL:
+        return MAX_DECIMAL_PRECISION;
+      default:
+        return RelDataTypeSystem.DEFAULT.getMaxPrecision(typeName);
+    }
   }
 
   @Override
