@@ -58,9 +58,8 @@ blocks:
           - checkout
           - artifact pull workflow cache-post-install.tgz
           - tar zxf cache-post-install.tgz
-          # This is a change meant to validate semaphore public builds
-          # so thus removing configurations for Confluent's internal CodeArtifact
-          - rm ~/.m2/settings.xml
+          # Install validates the build without the agent's Maven mirror settings. Tests keep them so
+          # plugins and providers resolved at test time are not fetched from Maven Central directly.
       jobs:
         - name: "animal sniffer checks"
           commands:
