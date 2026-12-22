@@ -56,6 +56,7 @@ Additionally, this extension has the following configuration.
 |`druid.discovery.k8s.periodicListInterval`|`Duration`|Interval between periodic pod listings for node discovery.|PT1M|No|
 |`druid.discovery.k8s.client.connectTimeout`|`Duration`|Timeout for opening a connection to the Kubernetes API server. `PT0S` means no timeout.|PT10S|No|
 |`druid.discovery.k8s.client.readTimeout`|`Duration`|Timeout between bytes read from the Kubernetes API server, for every request except watches. Watches have no read timeout, since they can stay quiet for minutes. `PT0S` means no timeout.|PT0S|No|
+|`druid.discovery.k8s.client.writeTimeout`|`Duration`|Timeout between bytes written to the Kubernetes API server, such as a request body. `PT0S` means no timeout.|PT10S|No|
 
 ### Readiness Probes
 

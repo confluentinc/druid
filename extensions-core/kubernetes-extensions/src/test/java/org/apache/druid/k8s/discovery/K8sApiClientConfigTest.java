@@ -36,17 +36,19 @@ public class K8sApiClientConfigTest
     final K8sApiClientConfig config = JSON_MAPPER.readValue("{}", K8sApiClientConfig.class);
     Assert.assertEquals(Duration.standardSeconds(10), config.getConnectTimeout());
     Assert.assertEquals(Duration.ZERO, config.getReadTimeout());
+    Assert.assertEquals(Duration.standardSeconds(10), config.getWriteTimeout());
   }
 
   @Test
   public void testCustomValues() throws Exception
   {
     final K8sApiClientConfig config = JSON_MAPPER.readValue(
-        "{\"connectTimeout\": \"PT5S\", \"readTimeout\": \"PT30S\"}",
+        "{\"connectTimeout\": \"PT5S\", \"readTimeout\": \"PT30S\", \"writeTimeout\": \"PT15S\"}",
         K8sApiClientConfig.class
     );
     Assert.assertEquals(Duration.standardSeconds(5), config.getConnectTimeout());
     Assert.assertEquals(Duration.standardSeconds(30), config.getReadTimeout());
+    Assert.assertEquals(Duration.standardSeconds(15), config.getWriteTimeout());
   }
 
   @Test
@@ -54,7 +56,11 @@ public class K8sApiClientConfigTest
   {
     Assert.assertThrows(
         IllegalArgumentException.class,
-        () -> new K8sApiClientConfig(Duration.millis(-1), null)
+        () -> new K8sApiClientConfig(Duration.millis(-1), null, null)
+    );
+    Assert.assertThrows(
+        IllegalArgumentException.class,
+        () -> new K8sApiClientConfig(null, null, Duration.millis(-1))
     );
   }
 }

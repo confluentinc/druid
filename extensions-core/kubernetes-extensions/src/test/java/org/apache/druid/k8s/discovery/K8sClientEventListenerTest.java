@@ -79,7 +79,7 @@ public class K8sClientEventListenerTest
   {
     server.enqueue(new MockResponse().setBody("{\"items\":[]}"));
     server.enqueue(new MockResponse().setBody("{\"items\":[]}"));
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
 
     execute(client, LIST_PODS);
     execute(client, LIST_PODS);
@@ -99,7 +99,7 @@ public class K8sClientEventListenerTest
   public void testInflightCountsOpenWatch() throws IOException
   {
     server.enqueue(new MockResponse().setChunkedBody("{\"type\":\"ADDED\",\"object\":{}}\n", 8));
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
 
     try (Response response = client.newCall(request(WATCH_PODS)).execute()) {
       Assert.assertEquals(1, inflight.get());
@@ -112,7 +112,7 @@ public class K8sClientEventListenerTest
   public void testThrottledRequest() throws IOException
   {
     server.enqueue(new MockResponse().setResponseCode(429).setHeader("Retry-After", "1"));
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
 
     execute(client, LIST_PODS);
 
@@ -125,7 +125,7 @@ public class K8sClientEventListenerTest
   public void testWatchIsCountedOnceAndNotTimed() throws IOException
   {
     server.enqueue(new MockResponse().setChunkedBody("{\"type\":\"ADDED\",\"object\":{}}\n", 8));
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
 
     execute(client, WATCH_PODS);
 
@@ -143,7 +143,7 @@ public class K8sClientEventListenerTest
   {
     server.enqueue(new MockResponse().setChunkedBody("{\"type\":\"ADDED\",\"object\":{}}\n", 8)
                                      .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY));
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
 
     try (Response response = client.newCall(request(WATCH_PODS)).execute()) {
       response.body().string();
@@ -164,7 +164,7 @@ public class K8sClientEventListenerTest
     server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", WATCH_PODS));
     server.enqueue(new MockResponse().setChunkedBody("{\"type\":\"ADDED\",\"object\":{}}\n", 8)
                                      .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY));
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
 
     try (Response response = client.newCall(request(WATCH_PODS)).execute()) {
       response.body().string();
@@ -183,7 +183,7 @@ public class K8sClientEventListenerTest
   public void testWatchFailingAfterRedirectIsAnError() throws IOException
   {
     server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", closedServerUrl(WATCH_PODS)));
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
 
     Assert.assertThrows(IOException.class, () -> execute(client, WATCH_PODS));
 
@@ -202,7 +202,7 @@ public class K8sClientEventListenerTest
   public void testRequestFailingAfterRedirectHasNoStatus() throws IOException
   {
     server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", closedServerUrl(LIST_PODS)));
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
 
     Assert.assertThrows(IOException.class, () -> execute(client, LIST_PODS));
 
@@ -218,7 +218,7 @@ public class K8sClientEventListenerTest
     // The follow-up reuses the redirect's connection, so the only sign of a new attempt is its request headers.
     server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", server.url(LIST_PODS).toString()));
     server.enqueue(new MockResponse().setBody("{}").setHeadersDelay(1, TimeUnit.SECONDS));
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, Duration.millis(200)));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, Duration.millis(200), null));
 
     Assert.assertThrows(IOException.class, () -> execute(client, LIST_PODS));
 
@@ -237,7 +237,7 @@ public class K8sClientEventListenerTest
   {
     final String url = server.url(LIST_PODS).toString();
     server.shutdown();
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
 
     Assert.assertThrows(IOException.class, () -> client.newCall(new Request.Builder().url(url).build()).execute());
     Assert.assertEquals(0, inflight.get());
@@ -262,7 +262,7 @@ public class K8sClientEventListenerTest
   @Test
   public void testReadTimeoutAppliesToRequestsButNotWatches() throws IOException
   {
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, Duration.millis(200)));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, Duration.millis(200), null));
 
     server.enqueue(new MockResponse().setBody("{}").setHeadersDelay(1, TimeUnit.SECONDS));
     Assert.assertThrows(IOException.class, () -> execute(client, LIST_PODS));
@@ -278,13 +278,17 @@ public class K8sClientEventListenerTest
   @Test
   public void testConfiguredTimeoutsAreApplied()
   {
-    final OkHttpClient client = buildClient(new K8sApiClientConfig(Duration.standardSeconds(3), Duration.standardSeconds(30)));
+    final OkHttpClient client = buildClient(
+        new K8sApiClientConfig(Duration.standardSeconds(3), Duration.standardSeconds(30), Duration.standardSeconds(5))
+    );
     Assert.assertEquals(3_000, client.connectTimeoutMillis());
     Assert.assertEquals(30_000, client.readTimeoutMillis());
+    Assert.assertEquals(5_000, client.writeTimeoutMillis());
 
-    final OkHttpClient defaultClient = buildClient(new K8sApiClientConfig(null, null));
+    final OkHttpClient defaultClient = buildClient(new K8sApiClientConfig(null, null, null));
     Assert.assertEquals(10_000, defaultClient.connectTimeoutMillis());
     Assert.assertEquals(0, defaultClient.readTimeoutMillis());
+    Assert.assertEquals(10_000, defaultClient.writeTimeoutMillis());
   }
 
   private static String closedServerUrl(String pathAndQuery) throws IOException
