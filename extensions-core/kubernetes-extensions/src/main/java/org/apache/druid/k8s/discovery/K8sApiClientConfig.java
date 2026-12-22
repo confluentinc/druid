@@ -33,9 +33,10 @@ import javax.annotation.Nullable;
  */
 public class K8sApiClientConfig
 {
-  // client-java's defaults: OkHttp's 10s connect timeout, and no read timeout.
+  // client-java's defaults: OkHttp's 10s connect and write timeouts, and no read timeout.
   private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.standardSeconds(10);
   private static final Duration DEFAULT_READ_TIMEOUT = Duration.ZERO;
+  private static final Duration DEFAULT_WRITE_TIMEOUT = Duration.standardSeconds(10);
 
   @JsonProperty
   private final Duration connectTimeout;
@@ -43,16 +44,22 @@ public class K8sApiClientConfig
   @JsonProperty
   private final Duration readTimeout;
 
+  @JsonProperty
+  private final Duration writeTimeout;
+
   @JsonCreator
   public K8sApiClientConfig(
       @JsonProperty("connectTimeout") @Nullable Duration connectTimeout,
-      @JsonProperty("readTimeout") @Nullable Duration readTimeout
+      @JsonProperty("readTimeout") @Nullable Duration readTimeout,
+      @JsonProperty("writeTimeout") @Nullable Duration writeTimeout
   )
   {
     this.connectTimeout = connectTimeout == null ? DEFAULT_CONNECT_TIMEOUT : connectTimeout;
     this.readTimeout = readTimeout == null ? DEFAULT_READ_TIMEOUT : readTimeout;
+    this.writeTimeout = writeTimeout == null ? DEFAULT_WRITE_TIMEOUT : writeTimeout;
     Preconditions.checkArgument(this.connectTimeout.getMillis() >= 0, "connectTimeout must not be negative");
     Preconditions.checkArgument(this.readTimeout.getMillis() >= 0, "readTimeout must not be negative");
+    Preconditions.checkArgument(this.writeTimeout.getMillis() >= 0, "writeTimeout must not be negative");
   }
 
   /**
@@ -74,12 +81,22 @@ public class K8sApiClientConfig
     return readTimeout;
   }
 
+  /**
+   * Timeout between bytes written to the API server, such as a request body. Zero means no timeout.
+   */
+  @JsonProperty
+  public Duration getWriteTimeout()
+  {
+    return writeTimeout;
+  }
+
   @Override
   public String toString()
   {
     return "K8sApiClientConfig{" +
            "connectTimeout=" + connectTimeout +
            ", readTimeout=" + readTimeout +
+           ", writeTimeout=" + writeTimeout +
            '}';
   }
 }
