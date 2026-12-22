@@ -795,6 +795,17 @@ Should you require the needed permissions for interacting across Kubernetes name
 | `druid.indexer.runner.capacity` | `Integer` | Number of concurrent jobs that can be sent to Kubernetes. | `2147483647` | No |
 | `druid.indexer.runner.cpuCoreInMicro` | `Integer` | Number of CPU micro core for the task. | `1000` | No |
 
+### Kubernetes API client settings
+
+The Overlord talks to the Kubernetes API server through the `fabric8` Kubernetes client. These properties apply to both the `k8s` and `k8sAndWorker` task runners. Settings left unset keep the `fabric8` client's defaults.
+
+| Property | Possible Values | Description | Default | Required |
+| --- | --- | --- | --- | --- |
+| `druid.indexer.runner.k8sAndWorker.http.connectionTimeout` | `Duration` | Timeout for opening a connection to the Kubernetes API server. `PT0S` means no timeout. | `PT10S` | No |
+| `druid.indexer.runner.k8sAndWorker.http.requestTimeout` | `Duration` | Timeout for the Kubernetes API server to start responding to a request. It does not limit how long a watch, such as waiting for a task's Job to finish, or a log stream stays open. `PT0S` means no timeout. | `PT10S` | No |
+| `druid.indexer.runner.k8sAndWorker.http.requestRetryBackoffLimit` | `Integer` | How many times a failed request is retried. The client retries connection errors and HTTP 429 and 5xx responses. `0` disables retries. | `10` | No |
+| `druid.indexer.runner.k8sAndWorker.http.requestRetryBackoffInterval` | `Duration` | Wait before the first retry of a failed request. The wait doubles on each following retry. | `PT0.1S` | No |
+
 ### Metrics added
 
 |Metric|Description|Dimensions|Normal value|
