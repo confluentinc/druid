@@ -22,10 +22,12 @@ package org.apache.druid.k8s.discovery;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
+import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.util.Watch;
 import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.DruidNodeDiscovery;
 import org.apache.druid.discovery.NodeRole;
+import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.server.DruidNode;
@@ -79,7 +81,7 @@ public class K8sDruidNodeDiscoveryProviderTest
 
   private final PodInfo podInfo = new PodInfo("testpod", "testns");
 
-  private final K8sDiscoveryConfig discoveryConfig = new K8sDiscoveryConfig("druid-cluster", null, null, null, null, null, null, null, null, null);
+  private final K8sDiscoveryConfig discoveryConfig = new K8sDiscoveryConfig("druid-cluster", null, null, null, null, null, null, null, null, null, null, null);
 
   @Test(timeout = 60_000)
   public void testGetForNodeRole() throws Exception
@@ -452,11 +454,12 @@ public class K8sDruidNodeDiscoveryProviderTest
             .andReturn(new MockWatchResult(Collections.emptyList(), false, false));
     EasyMock.replay(mockK8sApiClient);
 
+    // Jitter pinned to its maximum, so the first failure waits exactly retryWaitMs.
     K8sDruidNodeDiscoveryProvider discoveryProvider = new K8sDruidNodeDiscoveryProvider(
         podInfo,
         discoveryConfig,
         mockK8sApiClient,
-        retryWaitMs
+        () -> new K8sWatchBackoff(retryWaitMs, retryWaitMs, () -> 1.0)
     );
     discoveryProvider.start();
     discoveryProvider.getForNodeRole(NodeRole.ROUTER, false).start();
@@ -515,6 +518,57 @@ public class K8sDruidNodeDiscoveryProviderTest
 
     Assert.assertTrue(rewatchedFromBookmark.await(30, TimeUnit.SECONDS));
     testListener.assertSuccess();
+
+    discoveryProvider.stop();
+  }
+
+  @Test(timeout = 60_000)
+  public void testFailedListsAreRetriedWithGrowingBackoff() throws Exception
+  {
+    String labelSelector = "druidDiscoveryAnnouncement-cluster-identifier=druid-cluster,druidDiscoveryAnnouncement-router=true";
+    List<Long> listPodsNanos = Collections.synchronizedList(new ArrayList<>());
+
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    EasyMock.expect(mockK8sApiClient.listPods(podInfo.getPodNamespace(), labelSelector, NodeRole.ROUTER, Duration.millis(30000)))
+            .andAnswer(() -> {
+              listPodsNanos.add(System.nanoTime());
+              throw new RE(new ApiException(503, "unavailable"), "list failed");
+            })
+            .times(3);
+    EasyMock.expect(mockK8sApiClient.listPods(podInfo.getPodNamespace(), labelSelector, NodeRole.ROUTER, Duration.millis(30000)))
+            .andAnswer(() -> {
+              listPodsNanos.add(System.nanoTime());
+              return new DiscoveryDruidNodeList(
+                  "v1",
+                  ImmutableMap.of(testNode1.getDruidNode().getHostAndPortToUse(), testNode1)
+              );
+            });
+    EasyMock.expect(mockK8sApiClient.watchPods(podInfo.getPodNamespace(), labelSelector, "v1", NodeRole.ROUTER, Duration.millis(30000)))
+            .andReturn(new MockWatchResult(Collections.emptyList(), false, false));
+    EasyMock.replay(mockK8sApiClient);
+
+    // Jitter pinned to its maximum: waits of 100ms, 200ms and 400ms after the three failures.
+    K8sDruidNodeDiscoveryProvider discoveryProvider = new K8sDruidNodeDiscoveryProvider(
+        podInfo,
+        discoveryConfig,
+        mockK8sApiClient,
+        () -> new K8sWatchBackoff(100, 10_000, () -> 1.0)
+    );
+    discoveryProvider.start();
+    K8sDruidNodeDiscoveryProvider.NodeRoleWatcher nodeDiscovery = discoveryProvider.getForNodeRole(NodeRole.ROUTER, false);
+    MockListener testListener = new MockListener(
+        ImmutableList.of(MockListener.Event.added(testNode1), MockListener.Event.inited())
+    );
+    nodeDiscovery.registerListener(testListener);
+    nodeDiscovery.start();
+
+    testListener.assertSuccess();
+    Assert.assertEquals(4, listPodsNanos.size());
+    long[] expectedMinGapsMs = {100, 200, 400};
+    for (int i = 0; i < expectedMinGapsMs.length; i++) {
+      long gapMs = TimeUnit.NANOSECONDS.toMillis(listPodsNanos.get(i + 1) - listPodsNanos.get(i));
+      Assert.assertTrue(StringUtils.format("gap %d was %dms", i, gapMs), gapMs >= expectedMinGapsMs[i]);
+    }
 
     discoveryProvider.stop();
   }

@@ -54,6 +54,14 @@ Additionally, this extension has the following configuration.
 |`druid.discovery.k8s.renewDeadline`|`Duration`|Lease renewal period used by Leader.|PT17S|No|
 |`druid.discovery.k8s.retryPeriod`|`Duration`|Retry wait used by Leader Election algorithm on failed operations.|PT5S|No|
 |`druid.discovery.k8s.periodicListInterval`|`Duration`|Interval between periodic pod listings for node discovery.|PT1M|No|
+|`druid.discovery.k8s.watcherRetryBaseDelay`|`Duration`|Longest wait before retrying after the first failure to list or watch pods. See [Retries](#retries).|PT1S|No|
+|`druid.discovery.k8s.watcherRetryMaxDelay`|`Duration`|Upper limit on the wait before retrying to list or watch pods. See [Retries](#retries).|PT60S|No|
+
+### Retries
+
+Each Druid process lists and watches the pods of every node role it needs to discover. When a list or watch fails, the process waits a random time before trying again, so that processes recovering from the same Kubernetes API server failure don't all retry at once. The longest wait starts at `watcherRetryBaseDelay` and doubles with each consecutive failure, up to `watcherRetryMaxDelay`. If the API server throttles a request (HTTP 429) and says how long to wait, the process waits at least that long. A successful watch resets the wait. When the API server closes a watch normally, for example when it restarts, the process resumes watching after a random wait of up to `watcherRetryBaseDelay`.
+
+Announcing a process in its pod's labels and annotations is retried twice, only after errors that may go away: throttling (HTTP 429), server errors (HTTP 5xx) and connection errors. Other errors, such as HTTP 403 when the service account is not allowed to patch its pod, fail immediately.
 
 ### Readiness Probes
 

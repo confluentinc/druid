@@ -23,15 +23,18 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
+import io.kubernetes.client.openapi.ApiException;
 import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.NodeRole;
 import org.apache.druid.jackson.DefaultObjectMapper;
+import org.apache.druid.java.util.common.RE;
 import org.apache.druid.server.DruidNode;
 import org.easymock.Capture;
 import org.easymock.EasyMock;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.net.ConnectException;
 import java.util.List;
 import java.util.Map;
 
@@ -47,7 +50,7 @@ public class K8sDruidNodeAnnouncerTest
 
   private final PodInfo podInfo = new PodInfo("testpod", "testns");
 
-  private final K8sDiscoveryConfig discoveryConfig = new K8sDiscoveryConfig("druid-cluster", null, null, null, null, null, null, null, null, null);
+  private final K8sDiscoveryConfig discoveryConfig = new K8sDiscoveryConfig("druid-cluster", null, null, null, null, null, null, null, null, null, null, null);
 
   @Test
   public void testAnnounce() throws Exception
@@ -135,5 +138,77 @@ public class K8sDruidNodeAnnouncerTest
         )
     );
     Assert.assertEquals(expectedPatchList, actualPatchList);
+  }
+
+  @Test
+  public void testAnnounceFailsFastOnForbidden()
+  {
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    mockK8sApiClient.patchPod(EasyMock.anyString(), EasyMock.anyString(), EasyMock.anyString());
+    EasyMock.expectLastCall().andThrow(new RE(new ApiException(403, "forbidden"), "patch failed")).once();
+    EasyMock.replay(mockK8sApiClient);
+
+    K8sDruidNodeAnnouncer announcer = new K8sDruidNodeAnnouncer(podInfo, discoveryConfig, mockK8sApiClient, jsonMapper);
+    RE e = Assert.assertThrows(RE.class, () -> announcer.announce(testNode));
+    Assert.assertTrue(e.getMessage(), e.getMessage().contains("check its Role and RoleBinding"));
+    EasyMock.verify(mockK8sApiClient);
+  }
+
+  @Test
+  public void testAnnounceFailsFastOnUnprocessablePatch()
+  {
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    mockK8sApiClient.patchPod(EasyMock.anyString(), EasyMock.anyString(), EasyMock.anyString());
+    EasyMock.expectLastCall().andThrow(new RE(new ApiException(422, "invalid"), "patch failed")).once();
+    EasyMock.replay(mockK8sApiClient);
+
+    K8sDruidNodeAnnouncer announcer = new K8sDruidNodeAnnouncer(podInfo, discoveryConfig, mockK8sApiClient, jsonMapper);
+    RE e = Assert.assertThrows(RE.class, () -> announcer.announce(testNode));
+    Assert.assertFalse(e.getMessage(), e.getMessage().contains("RoleBinding"));
+    EasyMock.verify(mockK8sApiClient);
+  }
+
+  @Test
+  public void testAnnounceRetriesServerErrorsAndIoErrors()
+  {
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    mockK8sApiClient.patchPod(EasyMock.anyString(), EasyMock.anyString(), EasyMock.anyString());
+    EasyMock.expectLastCall().andThrow(new RE(new ApiException(503, "unavailable"), "patch failed")).once();
+    mockK8sApiClient.patchPod(EasyMock.anyString(), EasyMock.anyString(), EasyMock.anyString());
+    EasyMock.expectLastCall().andThrow(new RE(new ApiException(new ConnectException("refused")), "patch failed")).once();
+    mockK8sApiClient.patchPod(EasyMock.anyString(), EasyMock.anyString(), EasyMock.anyString());
+    EasyMock.expectLastCall().once();
+    EasyMock.replay(mockK8sApiClient);
+
+    K8sDruidNodeAnnouncer announcer = new K8sDruidNodeAnnouncer(podInfo, discoveryConfig, mockK8sApiClient, jsonMapper);
+    announcer.announce(testNode);
+    EasyMock.verify(mockK8sApiClient);
+  }
+
+  @Test
+  public void testAnnounceGivesUpAfterThreeThrottledAttempts()
+  {
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    mockK8sApiClient.patchPod(EasyMock.anyString(), EasyMock.anyString(), EasyMock.anyString());
+    EasyMock.expectLastCall().andThrow(new RE(new ApiException(429, "throttled"), "patch failed")).times(3);
+    EasyMock.replay(mockK8sApiClient);
+
+    K8sDruidNodeAnnouncer announcer = new K8sDruidNodeAnnouncer(podInfo, discoveryConfig, mockK8sApiClient, jsonMapper);
+    Assert.assertThrows(RE.class, () -> announcer.announce(testNode));
+    EasyMock.verify(mockK8sApiClient);
+  }
+
+  @Test
+  public void testUnannounceFailsFastOnMissingPath()
+  {
+    // Removing a label that isn't there is a 422; it will never succeed, and unannounce must not throw.
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    mockK8sApiClient.patchPod(EasyMock.anyString(), EasyMock.anyString(), EasyMock.anyString());
+    EasyMock.expectLastCall().andThrow(new RE(new ApiException(422, "missing path"), "patch failed")).once();
+    EasyMock.replay(mockK8sApiClient);
+
+    K8sDruidNodeAnnouncer announcer = new K8sDruidNodeAnnouncer(podInfo, discoveryConfig, mockK8sApiClient, jsonMapper);
+    announcer.unannounce(testNode);
+    EasyMock.verify(mockK8sApiClient);
   }
 }
