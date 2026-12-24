@@ -46,6 +46,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 @ManageLifecycle
 public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
@@ -63,7 +64,7 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
 
   private final LifecycleLock lifecycleLock = new LifecycleLock();
 
-  private final long watcherErrorRetryWaitMS;
+  private final Supplier<K8sWatchBackoff> backoffFactory;
 
   @Inject
   public K8sDruidNodeDiscoveryProvider(
@@ -72,11 +73,20 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
       K8sApiClient k8sApiClient
   )
   {
-    // at some point, if needed, watcherErrorRetryWaitMS here can be made configurable and maybe some randomization
-    // component as well.
-    this(podInfo, discoveryConfig, k8sApiClient, 10_000);
+    this(
+        podInfo,
+        discoveryConfig,
+        k8sApiClient,
+        () -> new K8sWatchBackoff(
+            discoveryConfig.getWatcherRetryBaseDelay().getMillis(),
+            discoveryConfig.getWatcherRetryMaxDelay().getMillis()
+        )
+    );
   }
 
+  /**
+   * Waits up to {@code watcherErrorRetryWaitMS} (at random) between attempts, without growing.
+   */
   @VisibleForTesting
   K8sDruidNodeDiscoveryProvider(
       PodInfo podInfo,
@@ -85,10 +95,26 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
       long watcherErrorRetryWaitMS
   )
   {
+    this(
+        podInfo,
+        discoveryConfig,
+        k8sApiClient,
+        () -> new K8sWatchBackoff(watcherErrorRetryWaitMS, watcherErrorRetryWaitMS)
+    );
+  }
+
+  @VisibleForTesting
+  K8sDruidNodeDiscoveryProvider(
+      PodInfo podInfo,
+      K8sDiscoveryConfig discoveryConfig,
+      K8sApiClient k8sApiClient,
+      Supplier<K8sWatchBackoff> backoffFactory
+  )
+  {
     this.podInfo = podInfo;
     this.discoveryConfig = discoveryConfig;
     this.k8sApiClient = k8sApiClient;
-    this.watcherErrorRetryWaitMS = watcherErrorRetryWaitMS;
+    this.backoffFactory = backoffFactory;
   }
 
   @Override
@@ -122,7 +148,7 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
               podInfo,
               discoveryConfig,
               k8sApiClient,
-              watcherErrorRetryWaitMS
+              backoffFactory.get()
           );
           if (startAfterCreation) {
             nodeRoleWatcher.start();
@@ -192,7 +218,8 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
     private final NodeRole nodeRole;
     private final BaseNodeRoleWatcher baseNodeRoleWatcher;
 
-    private final long watcherErrorRetryWaitMS;
+    // Used only from the watch thread.
+    private final K8sWatchBackoff backoff;
 
     NodeRoleWatcher(
         ScheduledExecutorService listenerExecutor,
@@ -200,7 +227,7 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
         PodInfo podInfo,
         K8sDiscoveryConfig discoveryConfig,
         K8sApiClient k8sApiClient,
-        long watcherErrorRetryWaitMS
+        K8sWatchBackoff backoff
     )
     {
       this.podInfo = podInfo;
@@ -210,7 +237,7 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
       this.nodeRole = nodeRole;
       this.baseNodeRoleWatcher = BaseNodeRoleWatcher.create(listenerExecutor, nodeRole);
 
-      this.watcherErrorRetryWaitMS = watcherErrorRetryWaitMS;
+      this.backoff = backoff;
     }
 
     private void watch()
@@ -262,10 +289,15 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
           );
         }
         catch (Throwable ex) {
-          LOGGER.error(ex, "Exception while watching for role[%s].", nodeRole);
-
-          // Wait a little before trying again.
-          sleep(watcherErrorRetryWaitMS);
+          final long delayMillis = backoff.nextFailureDelayMillis(ex);
+          LOGGER.error(
+              ex,
+              "Failed to list pods for role[%s], retrying in [%,d]ms (consecutive failures[%d]).",
+              nodeRole,
+              delayMillis,
+              backoff.getConsecutiveFailures()
+          );
+          sleep(delayMillis);
         }
       }
 
@@ -288,7 +320,15 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
               );
 
           if (iter == null) {
-            // history not available, we need to start from scratch
+            // The watch history we would resume from has expired (410 Gone), so start over with a full list. Every
+            // watcher gets this at once when the API server comes back after an outage, so spread the lists out.
+            final long delayMillis = backoff.nextFailureDelayMillis(null);
+            LOGGER.info(
+                "Watch history for role[%s] expired, listing pods again in [%,d]ms.",
+                nodeRole,
+                delayMillis
+            );
+            sleep(delayMillis);
             return;
           }
 
@@ -314,6 +354,7 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
 
                 // This should be updated after the action has been dealt with successfully
                 nextResourceVersion = item.object.getResourceVersion();
+                backoff.reset();
 
               } else {
                 // Try again by starting the watch from the beginning. This can happen if the
@@ -330,19 +371,36 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
 
           if (restartWatch) {
             // Back off so a pod with an undeserializable announcement can't drive a tight relist loop.
-            sleep(watcherErrorRetryWaitMS);
+            final long delayMillis = backoff.nextFailureDelayMillis(null);
+            LOGGER.info(
+                "Restarting watch for role[%s] with a full list in [%,d]ms (consecutive failures[%d]).",
+                nodeRole,
+                delayMillis,
+                backoff.getConsecutiveFailures()
+            );
+            sleep(delayMillis);
             return;
           }
 
+          // The API server closed the watch without an error, as it does periodically and when it restarts. Resume
+          // from where we were, after a short random wait so that watchers closed together don't reconnect together.
+          sleep(backoff.nextReconnectDelayMillis());
         }
         catch (SocketTimeoutException ex) {
           // socket read timeout can happen normally due to k8s not having anything new to push leading to socket
           // read timeout, so no error log
-          sleep(watcherErrorRetryWaitMS);
+          sleep(backoff.nextReconnectDelayMillis());
         }
         catch (Throwable ex) {
-          LOGGER.error(ex, "Error while watching role[%s]", this.nodeRole);
-          sleep(watcherErrorRetryWaitMS);
+          final long delayMillis = backoff.nextFailureDelayMillis(ex);
+          LOGGER.error(
+              ex,
+              "Error while watching role[%s], retrying in [%,d]ms (consecutive failures[%d]).",
+              nodeRole,
+              delayMillis,
+              backoff.getConsecutiveFailures()
+          );
+          sleep(delayMillis);
         }
       }
     }

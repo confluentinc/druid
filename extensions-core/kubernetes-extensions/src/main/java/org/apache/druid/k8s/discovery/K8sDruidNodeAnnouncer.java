@@ -61,6 +61,12 @@ public class K8sDruidNodeAnnouncer implements DruidNodeAnnouncer
 
   public static final String ANNOUNCEMENT_DONE = "true";
 
+  /**
+   * Attempts at each announce or unannounce patch. Only failures that may succeed later are retried (429, 5xx and I/O
+   * errors), after about 1s and then 2s, with jitter (see {@link RetryUtils#nextRetrySleepMillis}).
+   */
+  private static final int MAX_PATCH_TRIES = 3;
+
   private final ObjectMapper jsonMapper;
   private final K8sDiscoveryConfig discoveryConfig;
   private final PodInfo podInfo;
@@ -112,14 +118,14 @@ public class K8sDruidNodeAnnouncer implements DruidNodeAnnouncer
             k8sApiClient.patchPod(podInfo.getPodName(), podInfo.getPodNamespace(), jsonPatchStr);
             return "na";
           },
-          (throwable) -> true,
-          3
+          K8sApiErrors::isRetryable,
+          MAX_PATCH_TRIES
       );
 
       LOGGER.info("Announced DiscoveryDruidNode[%s]", discoveryDruidNode);
     }
     catch (Exception ex) {
-      throw new RE(ex, "Failed to announce DiscoveryDruidNode[%s]", discoveryDruidNode);
+      throw new RE(ex, "Failed to announce DiscoveryDruidNode[%s]%s", discoveryDruidNode, failureHint(ex));
     }
   }
 
@@ -148,8 +154,8 @@ public class K8sDruidNodeAnnouncer implements DruidNodeAnnouncer
             k8sApiClient.patchPod(podInfo.getPodName(), podInfo.getPodNamespace(), jsonPatchStr);
             return "na";
           },
-          (throwable) -> true,
-          3
+          K8sApiErrors::isRetryable,
+          MAX_PATCH_TRIES
       );
 
       LOGGER.info("Unannounced DiscoveryDruidNode[%s]", discoveryDruidNode);
@@ -162,8 +168,19 @@ public class K8sDruidNodeAnnouncer implements DruidNodeAnnouncer
         Thread.currentThread().interrupt();
       }
 
-      LOGGER.error(ex, "Failed to unannounce DiscoveryDruidNode[%s]", discoveryDruidNode);
+      LOGGER.error(ex, "Failed to unannounce DiscoveryDruidNode[%s]%s", discoveryDruidNode, failureHint(ex));
     }
+  }
+
+  /**
+   * Points at the likely fix for a failure that retrying can't solve.
+   */
+  private static String failureHint(Throwable t)
+  {
+    if (K8sApiErrors.statusCode(t) == K8sApiErrors.FORBIDDEN) {
+      return ": the pod's service account is not allowed to patch its own pod, check its Role and RoleBinding";
+    }
+    return "";
   }
 
   private Map<String, Object> createPatchObj(String op, String path, Object value)

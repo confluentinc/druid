@@ -66,6 +66,12 @@ public class K8sDiscoveryConfig
   @JsonProperty
   private final Duration periodicListInterval;
 
+  @JsonProperty
+  private final Duration watcherRetryBaseDelay;
+
+  @JsonProperty
+  private final Duration watcherRetryMaxDelay;
+
   @JsonCreator
   public K8sDiscoveryConfig(
       @JsonProperty("clusterIdentifier") String clusterIdentifier,
@@ -77,7 +83,9 @@ public class K8sDiscoveryConfig
       @JsonProperty("renewDeadline") Duration renewDeadline,
       @JsonProperty("retryPeriod") Duration retryPeriod,
       @JsonProperty("terminatingStateCheckDuration") Duration terminatingStateCheckDuration,
-      @JsonProperty("periodicListInterval") Duration periodicListInterval
+      @JsonProperty("periodicListInterval") Duration periodicListInterval,
+      @JsonProperty("watcherRetryBaseDelay") Duration watcherRetryBaseDelay,
+      @JsonProperty("watcherRetryMaxDelay") Duration watcherRetryMaxDelay
   )
   {
     Preconditions.checkArgument(clusterIdentifier != null && !clusterIdentifier.isEmpty(), "null/empty clusterIdentifier");
@@ -107,6 +115,19 @@ public class K8sDiscoveryConfig
     this.retryPeriod = retryPeriod == null ? Duration.millis(5000) : retryPeriod;
     this.terminatingStateCheckDuration = terminatingStateCheckDuration == null ? Duration.standardSeconds(30) : terminatingStateCheckDuration;
     this.periodicListInterval = periodicListInterval == null ? Duration.standardMinutes(1) : periodicListInterval;
+    this.watcherRetryBaseDelay = watcherRetryBaseDelay == null ? Duration.standardSeconds(1) : watcherRetryBaseDelay;
+    this.watcherRetryMaxDelay = watcherRetryMaxDelay == null ? Duration.standardSeconds(60) : watcherRetryMaxDelay;
+    Preconditions.checkArgument(
+        this.watcherRetryBaseDelay.getMillis() > 0,
+        "watcherRetryBaseDelay[%s] must be positive",
+        this.watcherRetryBaseDelay
+    );
+    Preconditions.checkArgument(
+        this.watcherRetryMaxDelay.getMillis() >= this.watcherRetryBaseDelay.getMillis(),
+        "watcherRetryMaxDelay[%s] must be at least watcherRetryBaseDelay[%s]",
+        this.watcherRetryMaxDelay,
+        this.watcherRetryBaseDelay
+    );
   }
 
   @JsonProperty
@@ -169,6 +190,22 @@ public class K8sDiscoveryConfig
     return periodicListInterval;
   }
 
+  /**
+   * Longest wait after the first consecutive failure to list or watch pods. It doubles with each further failure, up
+   * to {@link #getWatcherRetryMaxDelay()}, and the actual wait is a random time up to that.
+   */
+  @JsonProperty
+  public Duration getWatcherRetryBaseDelay()
+  {
+    return watcherRetryBaseDelay;
+  }
+
+  @JsonProperty
+  public Duration getWatcherRetryMaxDelay()
+  {
+    return watcherRetryMaxDelay;
+  }
+
   @Override
   public String toString()
   {
@@ -183,6 +220,8 @@ public class K8sDiscoveryConfig
            ", retryPeriod=" + retryPeriod +
            ", terminatingStateCheckDuration=" + terminatingStateCheckDuration +
            ", periodicListInterval=" + periodicListInterval +
+           ", watcherRetryBaseDelay=" + watcherRetryBaseDelay +
+           ", watcherRetryMaxDelay=" + watcherRetryMaxDelay +
            '}';
   }
 
@@ -211,7 +250,9 @@ public class K8sDiscoveryConfig
            Objects.equals(renewDeadline, that.renewDeadline) &&
            Objects.equals(retryPeriod, that.retryPeriod) &&
            Objects.equals(terminatingStateCheckDuration, that.terminatingStateCheckDuration) &&
-           Objects.equals(periodicListInterval, that.periodicListInterval);
+           Objects.equals(periodicListInterval, that.periodicListInterval) &&
+           Objects.equals(watcherRetryBaseDelay, that.watcherRetryBaseDelay) &&
+           Objects.equals(watcherRetryMaxDelay, that.watcherRetryMaxDelay);
   }
 
   @Override
@@ -227,7 +268,9 @@ public class K8sDiscoveryConfig
         renewDeadline,
         retryPeriod,
         terminatingStateCheckDuration,
-        periodicListInterval
+        periodicListInterval,
+        watcherRetryBaseDelay,
+        watcherRetryMaxDelay
     );
   }
 }
