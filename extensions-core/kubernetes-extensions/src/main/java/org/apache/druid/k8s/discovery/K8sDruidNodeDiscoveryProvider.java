@@ -215,11 +215,27 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
 
     private static final Closeable STOP_MARKER = () -> {};
 
+    /**
+     * How long {@link BaseNodeRoleWatcher} waits for the first list before it reports the role as initialized without
+     * any nodes.
+     */
+    private static final long INITIALIZATION_TIMEOUT_MILLIS = 30_000;
+
+    /**
+     * Limit on the wait between failed lists within {@link #INITIALIZATION_TIMEOUT_MILLIS}, low enough to list again
+     * before the timeout if the API server comes back.
+     */
+    @VisibleForTesting
+    static final long INITIALIZATION_RETRY_LIMIT_MILLIS = 5_000;
+
     private final NodeRole nodeRole;
     private final BaseNodeRoleWatcher baseNodeRoleWatcher;
 
     // Used only from the watch thread.
     private final K8sWatchBackoff backoff;
+
+    // Set before stop() interrupts the watch thread.
+    private volatile boolean stopping = false;
 
     NodeRoleWatcher(
         ScheduledExecutorService listenerExecutor,
@@ -273,6 +289,7 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
         }
       }, 120000, discoveryConfig.getPeriodicListInterval().getMillis(), TimeUnit.MILLISECONDS);
 
+      final long startNanos = System.nanoTime();
       while (lifecycleLock.awaitStarted(1, TimeUnit.MILLISECONDS)) {
         try {
           DiscoveryDruidNodeList list = k8sApiClient.listPods(podInfo.getPodNamespace(), labelSelector, nodeRole, discoveryConfig.getTerminatingStateCheckDuration());
@@ -289,7 +306,13 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
           );
         }
         catch (Throwable ex) {
-          final long delayMillis = backoff.nextFailureDelayMillis(ex);
+          if (stopping) {
+            // Interrupted by stop(), not a failed list.
+            break;
+          }
+          final long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+          final long delayMillis =
+              backoff.nextFailureDelayMillis(ex, listRetryLimitMillis(cacheInitialized, elapsedMillis));
           LOGGER.error(
               ex,
               "Failed to list pods for role[%s], retrying in [%,d]ms (consecutive failures[%d]).",
@@ -305,10 +328,26 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
       LOGGER.info("Exited Watch for role[%s].", nodeRole);
     }
 
+    /**
+     * Limit on the wait after a failed list. It is lower while a list can still beat the initialization timeout. After
+     * that the full backoff applies, so processes started during a long outage don't keep retrying quickly.
+     */
+    @VisibleForTesting
+    static long listRetryLimitMillis(boolean cacheInitialized, long elapsedMillis)
+    {
+      return !cacheInitialized && elapsedMillis < INITIALIZATION_TIMEOUT_MILLIS
+             ? INITIALIZATION_RETRY_LIMIT_MILLIS
+             : Long.MAX_VALUE;
+    }
+
     private void keepWatching(String labelSelector, String resourceVersion)
     {
       String nextResourceVersion = resourceVersion;
+      boolean resuming = false;
       while (lifecycleLock.awaitStarted(1, TimeUnit.MILLISECONDS)) {
+        // Whether an earlier watch since the last list has ended, so this one may ask for history that has expired.
+        final boolean resumed = resuming;
+        resuming = true;
         try {
           WatchResult iter =
               k8sApiClient.watchPods(
@@ -322,7 +361,7 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
           if (iter == null) {
             // The watch history we would resume from has expired (410 Gone), so start over with a full list. Every
             // watcher gets this at once when the API server comes back after an outage, so spread the lists out.
-            final long delayMillis = backoff.nextFailureDelayMillis(null);
+            final long delayMillis = nextExpiredHistoryDelayMillis(resumed);
             LOGGER.info(
                 "Watch history for role[%s] expired, listing pods again in [%,d]ms.",
                 nodeRole,
@@ -333,6 +372,9 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
           }
 
           boolean restartWatch = false;
+          boolean errorEvent = false;
+          boolean healthy = false;
+          final long openedNanos = System.nanoTime();
           try {
             while (iter.hasNext()) {
               Watch.Response<DiscoveryDruidNodeAndResourceVersion> item = iter.next();
@@ -354,24 +396,27 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
 
                 // This should be updated after the action has been dealt with successfully
                 nextResourceVersion = item.object.getResourceVersion();
-                backoff.reset();
 
               } else {
                 // Try again by starting the watch from the beginning. This can happen if the
                 // watch goes bad.
                 LOGGER.debug("Received NULL item while watching role[%s]. Restarting watch.", this.nodeRole);
                 restartWatch = true;
+                errorEvent = item != null && WatchResult.ERROR.equals(item.type);
                 break;
               }
             }
           }
           finally {
+            healthy = backoff.watchEnded(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - openedNanos));
             iter.close();
           }
 
           if (restartWatch) {
-            // Back off so a pod with an undeserializable announcement can't drive a tight relist loop.
-            final long delayMillis = backoff.nextFailureDelayMillis(null);
+            // Back off so a pod with an undeserializable announcement can't drive a tight relist loop. An ERROR event
+            // is usually how the API server reports expired history, so treat it the same as a 410.
+            final long delayMillis =
+                errorEvent ? nextExpiredHistoryDelayMillis(resumed) : backoff.nextFailureDelayMillis(null);
             LOGGER.info(
                 "Restarting watch for role[%s] with a full list in [%,d]ms (consecutive failures[%d]).",
                 nodeRole,
@@ -383,8 +428,9 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
           }
 
           // The API server closed the watch without an error, as it does periodically and when it restarts. Resume
-          // from where we were, after a short random wait so that watchers closed together don't reconnect together.
-          sleep(backoff.nextReconnectDelayMillis());
+          // from where we were, after a short random wait so that watchers closed together don't reconnect together. If
+          // it closed soon after opening, back off in case that keeps happening.
+          sleep(healthy ? backoff.nextReconnectDelayMillis() : backoff.nextFailureDelayMillis(null));
         }
         catch (SocketTimeoutException ex) {
           // socket read timeout can happen normally due to k8s not having anything new to push leading to socket
@@ -405,13 +451,33 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
       }
     }
 
+    /**
+     * How long to wait before listing again because the watch history has expired. If we were resuming, such as after an
+     * outage, the API server is back and the waits before this one have already spread the watchers out, so start over
+     * from the base delay. If the history expired right after a list, keep backing off instead of listing in a loop.
+     */
+    private long nextExpiredHistoryDelayMillis(boolean resumed)
+    {
+      if (resumed) {
+        backoff.reset();
+      }
+      return backoff.nextFailureDelayMillis(null);
+    }
+
     private void sleep(long ms)
     {
+      if (stopping) {
+        return;
+      }
       try {
         Thread.sleep(ms);
       }
       catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
+        // When stopping, leave the interrupt flag clear: the watch loops then see that the lifecycle has stopped and
+        // exit, while with the flag set LifecycleLock.awaitStarted() would throw.
+        if (!stopping) {
+          Thread.currentThread().interrupt();
+        }
       }
     }
 
@@ -444,6 +510,7 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
         LOGGER.info("Stopping NodeRoleWatcher for role[%s]...", nodeRole);
         // STOP_MARKER cannot throw exceptions on close(), so this is OK.
         CloseableUtils.closeAndSuppressExceptions(STOP_MARKER, e -> {});
+        stopping = true;
         watchExecutor.shutdownNow();
 
         if (!watchExecutor.awaitTermination(15, TimeUnit.SECONDS)) {

@@ -54,7 +54,7 @@ public class K8sDiscoveryConfigTest
         + "  \"terminatingStateCheckDuration\": \"PT30S\",\n"
         + "  \"periodicListInterval\": \"PT20S\",\n"
         + "  \"watcherRetryBaseDelay\": \"PT2S\",\n"
-        + "  \"watcherRetryMaxDelay\": \"PT30S\"\n"
+        + "  \"watcherRetryMaxDelay\": \"PT45S\"\n"
         + "\n}",
         new K8sDiscoveryConfig(
             "test-cluster",
@@ -68,7 +68,7 @@ public class K8sDiscoveryConfigTest
             Duration.millis(30000),
             Duration.millis(20000),
             Duration.standardSeconds(2),
-            Duration.standardSeconds(30)
+            Duration.standardSeconds(45)
         )
     );
   }
@@ -78,7 +78,7 @@ public class K8sDiscoveryConfigTest
   {
     K8sDiscoveryConfig config = new K8sDiscoveryConfig("test-cluster", null, null, null, null, null, null, null, null, null, null, null);
     Assert.assertEquals(Duration.standardSeconds(1), config.getWatcherRetryBaseDelay());
-    Assert.assertEquals(Duration.standardSeconds(60), config.getWatcherRetryMaxDelay());
+    Assert.assertEquals(Duration.standardSeconds(30), config.getWatcherRetryMaxDelay());
   }
 
   @Test

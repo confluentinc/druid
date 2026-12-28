@@ -47,6 +47,7 @@ import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 public class K8sDruidNodeDiscoveryProviderTest
 {
@@ -577,7 +578,7 @@ public class K8sDruidNodeDiscoveryProviderTest
   }
 
   @Test(timeout = 60_000)
-  public void testRelistLoopBacksOffMoreEachTimeUntilAValidEvent() throws Exception
+  public void testRelistLoopBacksOffMoreEachTimeDespiteValidEvents() throws Exception
   {
     String labelSelector = "druidDiscoveryAnnouncement-cluster-identifier=druid-cluster,druidDiscoveryAnnouncement-router=true";
     Watch.Response<DiscoveryDruidNodeAndResourceVersion> malformed = new Watch.Response<>(WatchResult.ADDED, null);
@@ -622,14 +623,14 @@ public class K8sDruidNodeDiscoveryProviderTest
     List<Long> failureDelays = ImmutableList.copyOf(backoff.failureDelays);
     discoveryProvider.stop();
 
-    // A successful list doesn't reset the backoff, so the relist loop waits longer each time; the valid event does.
-    Assert.assertEquals(ImmutableList.of(100L, 200L, 400L, 100L), failureDelays);
+    // Neither a successful list nor a valid event in a short watch resets the backoff, so the wait keeps growing.
+    Assert.assertEquals(ImmutableList.of(100L, 200L, 400L, 800L), failureDelays);
     Assert.assertEquals(0, backoff.reconnects.get());
     EasyMock.verify(mockK8sApiClient);
   }
 
   @Test(timeout = 60_000)
-  public void testCleanWatchCloseResumesWithoutRelistingAndResetsBackoff() throws Exception
+  public void testCleanCloseOfHealthyWatchResumesWithoutRelistingAndResetsBackoff() throws Exception
   {
     String labelSelector = "druidDiscoveryAnnouncement-cluster-identifier=druid-cluster,druidDiscoveryAnnouncement-router=true";
     CountDownLatch lastWatchStarted = new CountDownLatch(1);
@@ -653,7 +654,8 @@ public class K8sDruidNodeDiscoveryProviderTest
             });
     EasyMock.replay(mockK8sApiClient);
 
-    RecordingBackoff backoff = new RecordingBackoff(100, 10_000);
+    // Any watch that opens counts as healthy.
+    RecordingBackoff backoff = new RecordingBackoff(100, 10_000, 0);
     K8sDruidNodeDiscoveryProvider discoveryProvider = new K8sDruidNodeDiscoveryProvider(
         podInfo,
         discoveryConfig,
@@ -674,23 +676,222 @@ public class K8sDruidNodeDiscoveryProviderTest
     EasyMock.verify(mockK8sApiClient);
   }
 
+  @Test(timeout = 60_000)
+  public void testWatchThatKeepsClosingBacksOff() throws Exception
+  {
+    String labelSelector = "druidDiscoveryAnnouncement-cluster-identifier=druid-cluster,druidDiscoveryAnnouncement-router=true";
+    CountDownLatch lastWatchStarted = new CountDownLatch(1);
+
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    // Listed once only: every watch below resumes from v1.
+    EasyMock.expect(mockK8sApiClient.listPods(podInfo.getPodNamespace(), labelSelector, NodeRole.ROUTER, Duration.millis(30000)))
+            .andReturn(new DiscoveryDruidNodeList("v1", ImmutableMap.of()))
+            .once();
+    EasyMock.expect(mockK8sApiClient.watchPods(podInfo.getPodNamespace(), labelSelector, "v1", NodeRole.ROUTER, Duration.millis(30000)))
+            .andAnswer(() -> MockWatchResult.endingCleanly(Collections.emptyList()))
+            .times(3)
+            .andAnswer(() -> {
+              lastWatchStarted.countDown();
+              return new MockWatchResult(Collections.emptyList(), false, false);
+            });
+    EasyMock.replay(mockK8sApiClient);
+
+    RecordingBackoff backoff = new RecordingBackoff(100, 10_000);
+    K8sDruidNodeDiscoveryProvider discoveryProvider = new K8sDruidNodeDiscoveryProvider(
+        podInfo,
+        discoveryConfig,
+        mockK8sApiClient,
+        () -> backoff
+    );
+    discoveryProvider.start();
+    discoveryProvider.getForNodeRole(NodeRole.ROUTER, true);
+
+    Assert.assertTrue(lastWatchStarted.await(30, TimeUnit.SECONDS));
+    List<Long> failureDelays = ImmutableList.copyOf(backoff.failureDelays);
+    int reconnects = backoff.reconnects.get();
+    discoveryProvider.stop();
+
+    Assert.assertEquals(ImmutableList.of(100L, 200L, 400L), failureDelays);
+    Assert.assertEquals(0, reconnects);
+    EasyMock.verify(mockK8sApiClient);
+  }
+
+  @Test(timeout = 60_000)
+  public void testListRetryWaitIsLimitedUntilFirstListSucceeds() throws Exception
+  {
+    String labelSelector = "druidDiscoveryAnnouncement-cluster-identifier=druid-cluster,druidDiscoveryAnnouncement-router=true";
+    CountDownLatch secondWatch = new CountDownLatch(1);
+
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    EasyMock.expect(mockK8sApiClient.listPods(podInfo.getPodNamespace(), labelSelector, NodeRole.ROUTER, Duration.millis(30000)))
+            .andThrow(new RE(new ApiException(503, "unavailable"), "list failed"))
+            .times(2)
+            .andReturn(new DiscoveryDruidNodeList("v1", ImmutableMap.of()))
+            .andThrow(new RE(new ApiException(503, "unavailable"), "list failed"))
+            .andReturn(new DiscoveryDruidNodeList("v2", ImmutableMap.of()));
+    // The history expired, so list again.
+    EasyMock.expect(mockK8sApiClient.watchPods(podInfo.getPodNamespace(), labelSelector, "v1", NodeRole.ROUTER, Duration.millis(30000)))
+            .andReturn(null);
+    EasyMock.expect(mockK8sApiClient.watchPods(podInfo.getPodNamespace(), labelSelector, "v2", NodeRole.ROUTER, Duration.millis(30000)))
+            .andAnswer(() -> {
+              secondWatch.countDown();
+              return new MockWatchResult(Collections.emptyList(), false, false);
+            });
+    EasyMock.replay(mockK8sApiClient);
+
+    RecordingBackoff backoff = new RecordingBackoff(10, 20);
+    K8sDruidNodeDiscoveryProvider discoveryProvider = new K8sDruidNodeDiscoveryProvider(
+        podInfo,
+        discoveryConfig,
+        mockK8sApiClient,
+        () -> backoff
+    );
+    discoveryProvider.start();
+    discoveryProvider.getForNodeRole(NodeRole.ROUTER, true);
+    Assert.assertTrue(secondWatch.await(30, TimeUnit.SECONDS));
+
+    // Two failed lists before the first success, then the expired history and a failed list after it.
+    long startupLimit = K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.INITIALIZATION_RETRY_LIMIT_MILLIS;
+    Assert.assertEquals(ImmutableList.of(startupLimit, startupLimit, 20L, Long.MAX_VALUE), backoff.failureLimits);
+
+    discoveryProvider.stop();
+  }
+
+  @Test
+  public void testListRetryLimitEndsWithInitializationTimeout()
+  {
+    Assert.assertEquals(5_000, K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.listRetryLimitMillis(false, 0));
+    Assert.assertEquals(5_000, K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.listRetryLimitMillis(false, 29_999));
+    Assert.assertEquals(
+        Long.MAX_VALUE,
+        K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.listRetryLimitMillis(false, 30_000)
+    );
+    Assert.assertEquals(Long.MAX_VALUE, K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.listRetryLimitMillis(true, 0));
+  }
+
+  @Test(timeout = 60_000)
+  public void testExpiredHistoryAfterFailedWatchesRestartsBackoff() throws Exception
+  {
+    // Expired history reported as an HTTP 410.
+    assertExpiredHistoryAfterFailedWatchesRestartsBackoff(() -> null);
+  }
+
+  @Test(timeout = 60_000)
+  public void testErrorEventAfterFailedWatchesRestartsBackoff() throws Exception
+  {
+    // Expired history reported as an ERROR event in the watch.
+    assertExpiredHistoryAfterFailedWatchesRestartsBackoff(
+        () -> new MockWatchResult(ImmutableList.of(new Watch.Response<>(WatchResult.ERROR, null)), false, false)
+    );
+  }
+
+  private void assertExpiredHistoryAfterFailedWatchesRestartsBackoff(Supplier<WatchResult> expiredWatch) throws Exception
+  {
+    String labelSelector = "druidDiscoveryAnnouncement-cluster-identifier=druid-cluster,druidDiscoveryAnnouncement-router=true";
+    CountDownLatch lastWatchStarted = new CountDownLatch(1);
+
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    EasyMock.expect(mockK8sApiClient.listPods(podInfo.getPodNamespace(), labelSelector, NodeRole.ROUTER, Duration.millis(30000)))
+            .andReturn(new DiscoveryDruidNodeList("v1", ImmutableMap.of()))
+            .times(3);
+    // An outage fails three watches. When it ends, the history has expired. The watch after the next list expires too.
+    EasyMock.expect(mockK8sApiClient.watchPods(podInfo.getPodNamespace(), labelSelector, "v1", NodeRole.ROUTER, Duration.millis(30000)))
+            .andThrow(new RE(new ApiException(503, "unavailable"), "watch failed"))
+            .times(3)
+            .andAnswer(expiredWatch::get)
+            .times(2)
+            .andAnswer(() -> {
+              lastWatchStarted.countDown();
+              return new MockWatchResult(Collections.emptyList(), false, false);
+            });
+    EasyMock.replay(mockK8sApiClient);
+
+    RecordingBackoff backoff = new RecordingBackoff(100, 10_000);
+    K8sDruidNodeDiscoveryProvider discoveryProvider = new K8sDruidNodeDiscoveryProvider(
+        podInfo,
+        discoveryConfig,
+        mockK8sApiClient,
+        () -> backoff
+    );
+    discoveryProvider.start();
+    discoveryProvider.getForNodeRole(NodeRole.ROUTER, true);
+    Assert.assertTrue(lastWatchStarted.await(30, TimeUnit.SECONDS));
+    List<Long> failureDelays = ImmutableList.copyOf(backoff.failureDelays);
+    discoveryProvider.stop();
+
+    // The first expiry starts over from 100ms rather than adding 800ms; the second one, right after a list, backs off.
+    Assert.assertEquals(ImmutableList.of(100L, 200L, 400L, 100L, 200L), failureDelays);
+    EasyMock.verify(mockK8sApiClient);
+  }
+
+  @Test(timeout = 60_000)
+  public void testStopDoesNotWaitForBackoff() throws Exception
+  {
+    String labelSelector = "druidDiscoveryAnnouncement-cluster-identifier=druid-cluster,druidDiscoveryAnnouncement-router=true";
+    CountDownLatch watchFailed = new CountDownLatch(1);
+
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    EasyMock.expect(mockK8sApiClient.listPods(podInfo.getPodNamespace(), labelSelector, NodeRole.ROUTER, Duration.millis(30000)))
+            .andReturn(new DiscoveryDruidNodeList("v1", ImmutableMap.of()));
+    EasyMock.expect(mockK8sApiClient.watchPods(podInfo.getPodNamespace(), labelSelector, "v1", NodeRole.ROUTER, Duration.millis(30000)))
+            .andAnswer(() -> {
+              watchFailed.countDown();
+              throw new RE(new ApiException(503, "unavailable"), "watch failed");
+            });
+    EasyMock.replay(mockK8sApiClient);
+
+    // Every wait after a failure is a full minute.
+    K8sDruidNodeDiscoveryProvider discoveryProvider = new K8sDruidNodeDiscoveryProvider(
+        podInfo,
+        discoveryConfig,
+        mockK8sApiClient,
+        () -> new K8sWatchBackoff(60_000, 60_000, () -> 1.0)
+    );
+    discoveryProvider.start();
+    discoveryProvider.getForNodeRole(NodeRole.ROUTER, true);
+    Assert.assertTrue(watchFailed.await(30, TimeUnit.SECONDS));
+
+    // stop() gives up on the watch thread after 15s.
+    long startNanos = System.nanoTime();
+    discoveryProvider.stop();
+    long stopMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+    Assert.assertTrue(StringUtils.format("stop took %dms", stopMs), stopMs < 10_000);
+    EasyMock.verify(mockK8sApiClient);
+  }
+
   /**
    * Backoff with jitter pinned to its maximum, recording the waits the watcher asks for.
    */
   private static class RecordingBackoff extends K8sWatchBackoff
   {
     private final List<Long> failureDelays = Collections.synchronizedList(new ArrayList<>());
+    private final List<Long> failureLimits = Collections.synchronizedList(new ArrayList<>());
     private final AtomicInteger reconnects = new AtomicInteger();
+
+    private final long healthyMillis;
 
     RecordingBackoff(long baseDelayMillis, long maxDelayMillis)
     {
+      this(baseDelayMillis, maxDelayMillis, HEALTHY_WATCH_MILLIS);
+    }
+
+    RecordingBackoff(long baseDelayMillis, long maxDelayMillis, long healthyMillis)
+    {
       super(baseDelayMillis, maxDelayMillis, () -> 1.0);
+      this.healthyMillis = healthyMillis;
     }
 
     @Override
-    public long nextFailureDelayMillis(@Nullable Throwable cause)
+    public boolean watchEnded(long openMillis)
     {
-      final long delay = super.nextFailureDelayMillis(cause);
+      return super.watchEnded(openMillis >= healthyMillis ? HEALTHY_WATCH_MILLIS : 0);
+    }
+
+    @Override
+    public long nextFailureDelayMillis(@Nullable Throwable cause, long limitMillis)
+    {
+      final long delay = super.nextFailureDelayMillis(cause, limitMillis);
+      failureLimits.add(limitMillis);
       failureDelays.add(delay);
       return delay;
     }

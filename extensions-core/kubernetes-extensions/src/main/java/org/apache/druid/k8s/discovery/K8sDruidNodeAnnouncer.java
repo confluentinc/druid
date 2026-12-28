@@ -62,8 +62,9 @@ public class K8sDruidNodeAnnouncer implements DruidNodeAnnouncer
   public static final String ANNOUNCEMENT_DONE = "true";
 
   /**
-   * Attempts at each announce or unannounce patch. Only failures that may succeed later are retried (429, 5xx and I/O
-   * errors), after about 1s and then 2s, with jitter (see {@link RetryUtils#nextRetrySleepMillis}).
+   * Attempts at each announce or unannounce patch. Only failures that may succeed later are retried (see
+   * {@link K8sApiErrors#isRetryable}), after about 1s and then 2s, with jitter (see
+   * {@link RetryUtils#nextRetrySleepMillis}).
    */
   private static final int MAX_PATCH_TRIES = 3;
 

@@ -33,8 +33,10 @@ import java.util.Map;
  */
 public class K8sApiErrors
 {
-  static final int TOO_MANY_REQUESTS = 429;
   static final int FORBIDDEN = 403;
+  static final int REQUEST_TIMEOUT = 408;
+  static final int CONFLICT = 409;
+  static final int TOO_MANY_REQUESTS = 429;
   private static final String RETRY_AFTER = "retry-after";
 
   private K8sApiErrors()
@@ -42,14 +44,17 @@ public class K8sApiErrors
   }
 
   /**
-   * Whether a call that failed this way may succeed if sent again: throttling (429), server errors (5xx) and I/O
-   * errors, such as a refused connection or a timeout. Any other client error (4xx), such as 403 Forbidden or 422
-   * Unprocessable Entity, fails the same way every time.
+   * Whether a call that failed this way may succeed if sent again: request timeouts (408), conflicts (409),
+   * throttling (429), server errors (5xx) and I/O errors, such as a refused connection or a timeout. Any other client
+   * error (4xx), such as 403 Forbidden or 422 Unprocessable Entity, fails the same way every time.
+   *
+   * <p>Resending after a conflict only helps if the request has no {@code resourceVersion}, as with our pod patches.
+   * With one, the caller has to read the object again first.
    */
   public static boolean isRetryable(Throwable t)
   {
     final int code = statusCode(t);
-    if (code == TOO_MANY_REQUESTS || code >= 500) {
+    if (code == REQUEST_TIMEOUT || code == CONFLICT || code == TOO_MANY_REQUESTS || code >= 500) {
       return true;
     }
     if (code > 0) {

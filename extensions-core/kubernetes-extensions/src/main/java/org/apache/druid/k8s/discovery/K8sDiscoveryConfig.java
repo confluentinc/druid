@@ -116,7 +116,7 @@ public class K8sDiscoveryConfig
     this.terminatingStateCheckDuration = terminatingStateCheckDuration == null ? Duration.standardSeconds(30) : terminatingStateCheckDuration;
     this.periodicListInterval = periodicListInterval == null ? Duration.standardMinutes(1) : periodicListInterval;
     this.watcherRetryBaseDelay = watcherRetryBaseDelay == null ? Duration.standardSeconds(1) : watcherRetryBaseDelay;
-    this.watcherRetryMaxDelay = watcherRetryMaxDelay == null ? Duration.standardSeconds(60) : watcherRetryMaxDelay;
+    this.watcherRetryMaxDelay = watcherRetryMaxDelay == null ? Duration.standardSeconds(30) : watcherRetryMaxDelay;
     Preconditions.checkArgument(
         this.watcherRetryBaseDelay.getMillis() > 0,
         "watcherRetryBaseDelay[%s] must be positive",
