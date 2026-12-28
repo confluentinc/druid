@@ -34,6 +34,20 @@ import java.util.Set;
 public class K8sWatchBackoffTest
 {
   @Test
+  public void testLowerLimitCapsJitterAndRetryAfterButStillCountsFailures()
+  {
+    final K8sWatchBackoff backoff = new K8sWatchBackoff(1_000, 60_000, () -> 0.5);
+    for (long expected : new long[]{500, 1_000, 2_000, 2_500, 2_500}) {
+      Assert.assertEquals(expected, backoff.nextFailureDelayMillis(null, 5_000));
+    }
+    Assert.assertEquals(5_000 + 2_500, backoff.nextFailureDelayMillis(tooManyRequests("30"), 5_000));
+    // The seventh failure, without the limit.
+    Assert.assertEquals(30_000, backoff.nextFailureDelayMillis(null));
+    // A limit above the max delay has no effect.
+    Assert.assertEquals(30_000, backoff.nextFailureDelayMillis(null, Long.MAX_VALUE));
+  }
+
+  @Test
   public void testCeilingDoublesUpToMax()
   {
     final K8sWatchBackoff backoff = new K8sWatchBackoff(1_000, 60_000);
@@ -80,21 +94,22 @@ public class K8sWatchBackoffTest
   }
 
   @Test
-  public void testReconnectResetsFailures()
+  public void testOnlyHealthyWatchResetsFailures()
   {
     final K8sWatchBackoff backoff = new K8sWatchBackoff(1_000, 60_000, () -> 0.999);
     for (int i = 0; i < 5; i++) {
       backoff.nextFailureDelayMillis(null);
     }
+
+    Assert.assertFalse(backoff.watchEnded(K8sWatchBackoff.HEALTHY_WATCH_MILLIS - 1));
     Assert.assertEquals(5, backoff.getConsecutiveFailures());
 
-    // After a clean close, wait up to the base delay only, and start counting failures again.
+    // A reconnect waits up to the base delay only, whatever the failure count, and leaves the count alone.
     Assert.assertEquals(999, backoff.nextReconnectDelayMillis());
-    Assert.assertEquals(0, backoff.getConsecutiveFailures());
-    Assert.assertEquals(999, backoff.nextFailureDelayMillis(null));
+    Assert.assertEquals(5, backoff.getConsecutiveFailures());
 
-    backoff.nextFailureDelayMillis(null);
-    backoff.reset();
+    Assert.assertTrue(backoff.watchEnded(K8sWatchBackoff.HEALTHY_WATCH_MILLIS));
+    Assert.assertEquals(0, backoff.getConsecutiveFailures());
     Assert.assertEquals(999, backoff.nextFailureDelayMillis(null));
   }
 

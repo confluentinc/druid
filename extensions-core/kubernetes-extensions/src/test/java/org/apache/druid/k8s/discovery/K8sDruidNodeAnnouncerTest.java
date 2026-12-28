@@ -186,6 +186,21 @@ public class K8sDruidNodeAnnouncerTest
   }
 
   @Test
+  public void testAnnounceRetriesConflict()
+  {
+    K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);
+    mockK8sApiClient.patchPod(EasyMock.anyString(), EasyMock.anyString(), EasyMock.anyString());
+    EasyMock.expectLastCall().andThrow(new RE(new ApiException(409, "conflict"), "patch failed")).once();
+    mockK8sApiClient.patchPod(EasyMock.anyString(), EasyMock.anyString(), EasyMock.anyString());
+    EasyMock.expectLastCall().once();
+    EasyMock.replay(mockK8sApiClient);
+
+    K8sDruidNodeAnnouncer announcer = new K8sDruidNodeAnnouncer(podInfo, discoveryConfig, mockK8sApiClient, jsonMapper);
+    announcer.announce(testNode);
+    EasyMock.verify(mockK8sApiClient);
+  }
+
+  @Test
   public void testAnnounceGivesUpAfterThreeThrottledAttempts()
   {
     K8sApiClient mockK8sApiClient = EasyMock.createMock(K8sApiClient.class);

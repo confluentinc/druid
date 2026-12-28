@@ -37,7 +37,7 @@ public class K8sApiErrorsTest
   @Test
   public void testRetryableStatuses()
   {
-    for (int code : new int[]{429, 500, 502, 503, 504}) {
+    for (int code : new int[]{408, 409, 429, 500, 502, 503, 504}) {
       Assert.assertTrue("code " + code, K8sApiErrors.isRetryable(wrapped(new ApiException(code, "x"))));
     }
   }
@@ -45,7 +45,7 @@ public class K8sApiErrorsTest
   @Test
   public void testNonRetryableStatuses()
   {
-    for (int code : new int[]{400, 401, 403, 404, 409, 410, 422}) {
+    for (int code : new int[]{400, 401, 403, 404, 410, 422}) {
       Assert.assertFalse("code " + code, K8sApiErrors.isRetryable(wrapped(new ApiException(code, "x"))));
     }
   }

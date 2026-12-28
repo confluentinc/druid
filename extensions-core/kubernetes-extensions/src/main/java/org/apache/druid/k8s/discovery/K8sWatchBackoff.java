@@ -33,14 +33,21 @@ import java.util.function.DoubleSupplier;
  *
  * <p>After the n-th consecutive failure it waits a random time between zero and
  * {@code min(maxDelay, baseDelay * 2^(n-1))} ("full jitter"). A 429's {@code Retry-After} is added on top of that, so
- * clients told to wait the same time still spread out. When a watch ends without an error, such as the API server
- * closing it on a timeout or during a restart, the failures are reset and the watcher waits between zero and
- * {@code baseDelay}: every watch on an API server closes at once when it restarts.
+ * clients told to wait the same time still spread out. The failures are reset once a watch has stayed open for
+ * {@link #HEALTHY_WATCH_MILLIS}. When such a watch ends without an error, such as the API server closing it on a timeout
+ * or during a restart, the watcher waits between zero and {@code baseDelay}: every watch on an API server closes at once
+ * when it restarts.
  *
  * <p>Not thread-safe: each watcher owns one, and uses it from its watch thread only.
  */
 public class K8sWatchBackoff
 {
+  /**
+   * How long a watch must stay open to count as healthy. The API server normally keeps one open for at least 30 minutes.
+   */
+  @VisibleForTesting
+  static final long HEALTHY_WATCH_MILLIS = 30_000;
+
   private final long baseDelayMillis;
   private final long maxDelayMillis;
   private final DoubleSupplier random;
@@ -75,25 +82,50 @@ public class K8sWatchBackoff
    */
   public long nextFailureDelayMillis(@Nullable Throwable cause)
   {
+    return nextFailureDelayMillis(cause, maxDelayMillis);
+  }
+
+  /**
+   * Same as {@link #nextFailureDelayMillis(Throwable)}, but with {@code limitMillis} in place of the max delay if it is
+   * lower. It limits the random wait and the {@code Retry-After} separately, so the total is at most twice the limit.
+   */
+  public long nextFailureDelayMillis(@Nullable Throwable cause, long limitMillis)
+  {
+    final long limit = Math.min(limitMillis, maxDelayMillis);
     if (consecutiveFailures < Integer.MAX_VALUE) {
       consecutiveFailures++;
     }
-    final long jittered = jitter(ceilingMillis(consecutiveFailures));
-    final long retryAfter = cause == null ? 0 : Math.min(K8sApiErrors.retryAfterMillis(cause), maxDelayMillis);
+    final long jittered = jitter(Math.min(ceilingMillis(consecutiveFailures), limit));
+    final long retryAfter = cause == null ? 0 : Math.min(K8sApiErrors.retryAfterMillis(cause), limit);
     return retryAfter + jittered;
   }
 
   /**
-   * Resets the failures after a watch ended without an error, and returns how long to wait before watching again.
+   * Returns how long to wait before watching again after a watch ended normally. This is not a failure, so it doesn't
+   * change the failure count.
    */
   public long nextReconnectDelayMillis()
   {
-    reset();
     return jitter(baseDelayMillis);
   }
 
   /**
-   * Resets the failures once the watch has made progress.
+   * Resets the failures if a watch that has ended was open for at least {@link #HEALTHY_WATCH_MILLIS}. Receiving events
+   * is not enough: a watch can deliver some and still fail right after, again and again.
+   *
+   * @return whether the watch was healthy
+   */
+  public boolean watchEnded(long openMillis)
+  {
+    if (openMillis < HEALTHY_WATCH_MILLIS) {
+      return false;
+    }
+    reset();
+    return true;
+  }
+
+  /**
+   * Resets the failures.
    */
   public void reset()
   {
