@@ -219,7 +219,8 @@ public class K8sDruidNodeDiscoveryProvider extends DruidNodeDiscoveryProvider
      * How long {@link BaseNodeRoleWatcher} waits for the first list before it reports the role as initialized without
      * any nodes.
      */
-    private static final long INITIALIZATION_TIMEOUT_MILLIS = 30_000;
+    private static final long INITIALIZATION_TIMEOUT_MILLIS =
+        TimeUnit.SECONDS.toMillis(BaseNodeRoleWatcher.DEFAULT_TIMEOUT_SECONDS);
 
     /**
      * Limit on the wait between failed lists within {@link #INITIALIZATION_TIMEOUT_MILLIS}, low enough to list again

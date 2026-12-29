@@ -50,7 +50,12 @@ import java.util.concurrent.TimeUnit;
 public class BaseNodeRoleWatcher
 {
   private static final Logger LOGGER = new Logger(BaseNodeRoleWatcher.class);
-  private static final long DEFAULT_TIMEOUT_SECONDS = 30L;
+
+  /**
+   * How long a watcher made by {@link #create} waits for {@link #cacheInitialized()} before it reports the role as
+   * initialized anyway, possibly without any nodes.
+   */
+  public static final long DEFAULT_TIMEOUT_SECONDS = 30L;
 
   private final NodeRole nodeRole;
 
