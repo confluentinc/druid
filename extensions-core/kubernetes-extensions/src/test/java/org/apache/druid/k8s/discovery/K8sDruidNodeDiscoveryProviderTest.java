@@ -24,6 +24,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
 import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.util.Watch;
+import org.apache.druid.discovery.BaseNodeRoleWatcher;
 import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.discovery.DruidNodeDiscovery;
 import org.apache.druid.discovery.NodeRole;
@@ -760,11 +761,12 @@ public class K8sDruidNodeDiscoveryProviderTest
   @Test
   public void testListRetryLimitEndsWithInitializationTimeout()
   {
+    long timeoutMillis = TimeUnit.SECONDS.toMillis(BaseNodeRoleWatcher.DEFAULT_TIMEOUT_SECONDS);
     Assert.assertEquals(5_000, K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.listRetryLimitMillis(false, 0));
-    Assert.assertEquals(5_000, K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.listRetryLimitMillis(false, 29_999));
+    Assert.assertEquals(5_000, K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.listRetryLimitMillis(false, timeoutMillis - 1));
     Assert.assertEquals(
         Long.MAX_VALUE,
-        K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.listRetryLimitMillis(false, 30_000)
+        K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.listRetryLimitMillis(false, timeoutMillis)
     );
     Assert.assertEquals(Long.MAX_VALUE, K8sDruidNodeDiscoveryProvider.NodeRoleWatcher.listRetryLimitMillis(true, 0));
   }
