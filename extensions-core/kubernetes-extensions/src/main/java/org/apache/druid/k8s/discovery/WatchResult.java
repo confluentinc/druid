@@ -35,6 +35,11 @@ public interface WatchResult
   String MODIFIED = "MODIFIED";
   String DELETED = "DELETED";
   String BOOKMARK = "BOOKMARK";
+  /**
+   * Sent by the API server when the watch can't continue, mostly because the history it would resume from has expired
+   * (410 Gone). It carries a status instead of a pod, so the item's object is null.
+   */
+  String ERROR = "ERROR";
 
   /**
    * Synthetic event type: pod's container became not-ready (e.g., OOM-killed) but the pod
