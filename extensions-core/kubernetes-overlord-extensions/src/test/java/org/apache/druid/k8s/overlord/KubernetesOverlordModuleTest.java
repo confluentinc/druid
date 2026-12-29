@@ -26,6 +26,7 @@ import com.google.inject.Guice;
 import com.google.inject.Injector;
 import com.google.inject.ProvisionException;
 import com.google.inject.TypeLiteral;
+import io.fabric8.kubernetes.client.Config;
 import org.apache.druid.audit.AuditManager;
 import org.apache.druid.common.config.ConfigManagerConfig;
 import org.apache.druid.guice.ConfigModule;
@@ -209,6 +210,35 @@ public class KubernetesOverlordModuleTest
     String userAgent = client.getClient().getConfiguration().getUserAgent();
     Assert.assertTrue(userAgent, userAgent.startsWith("druid/"));
     Assert.assertTrue(userAgent, userAgent.endsWith(" (test-inject; k8s-taskrunner)"));
+  }
+
+  @Test
+  public void test_makeKubernetesClient_keepsFabric8TimeoutAndRetryDefaults()
+  {
+    injector = makeInjectorWithProperties(initializePropertes(false), false, true);
+    Config config = injector.getInstance(DruidKubernetesClient.class).getClient().getConfiguration();
+
+    Assert.assertEquals(Integer.valueOf(10_000), config.getConnectionTimeout());
+    Assert.assertEquals(Integer.valueOf(10_000), config.getRequestTimeout());
+    Assert.assertEquals(Integer.valueOf(10), config.getRequestRetryBackoffLimit());
+    Assert.assertEquals(Integer.valueOf(100), config.getRequestRetryBackoffInterval());
+  }
+
+  @Test
+  public void test_makeKubernetesClient_appliesConfiguredTimeoutsAndRetries()
+  {
+    Properties props = initializePropertes(false);
+    props.setProperty("druid.indexer.runner.k8sAndWorker.http.connectionTimeout", "PT3S");
+    props.setProperty("druid.indexer.runner.k8sAndWorker.http.requestTimeout", "PT30S");
+    props.setProperty("druid.indexer.runner.k8sAndWorker.http.requestRetryBackoffLimit", "3");
+    props.setProperty("druid.indexer.runner.k8sAndWorker.http.requestRetryBackoffInterval", "PT1S");
+    injector = makeInjectorWithProperties(props, false, true);
+    Config config = injector.getInstance(DruidKubernetesClient.class).getClient().getConfiguration();
+
+    Assert.assertEquals(Integer.valueOf(3_000), config.getConnectionTimeout());
+    Assert.assertEquals(Integer.valueOf(30_000), config.getRequestTimeout());
+    Assert.assertEquals(Integer.valueOf(3), config.getRequestRetryBackoffLimit());
+    Assert.assertEquals(Integer.valueOf(1_000), config.getRequestRetryBackoffInterval());
   }
 
   @Test

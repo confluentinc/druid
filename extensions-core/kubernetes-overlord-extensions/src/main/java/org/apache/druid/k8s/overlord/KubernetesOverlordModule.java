@@ -144,6 +144,8 @@ public class KubernetesOverlordModule implements DruidModule
         buildUserAgent(druidNode.getServiceName(), kubernetesTaskRunnerConfig.getOverlordNamespace())
     );
 
+    httpClientConfig.applyTo(config);
+
     if (kubernetesTaskRunnerConfig.isDisableClientProxy()) {
       config.setHttpsProxy(null);
       config.setHttpProxy(null);
