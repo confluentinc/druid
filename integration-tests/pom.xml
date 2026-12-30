@@ -634,7 +634,8 @@
                                         <MYSQL_VERSION>${mysql.version}</MYSQL_VERSION>
                                         <MARIA_VERSION>2.7.3</MARIA_VERSION>
                                         <CONFLUENT_VERSION>6.2.12</CONFLUENT_VERSION>
-                                        <KAFKA_VERSION>${apache.kafka.version}</KAFKA_VERSION>
+                                        <!-- Test broker only: its Docker setup is ZooKeeper-based, which Kafka 4.x removed -->
+                                        <KAFKA_VERSION>3.9.2</KAFKA_VERSION>
                                         <ZK_VERSION>${zookeeper.version}</ZK_VERSION>
                                         <HADOOP_VERSION>${hadoop.compile.version}</HADOOP_VERSION>
                                         <DRUID_VERSION>${project.parent.version}</DRUID_VERSION>

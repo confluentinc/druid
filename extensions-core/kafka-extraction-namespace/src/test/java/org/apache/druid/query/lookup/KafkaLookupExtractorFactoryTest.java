@@ -28,11 +28,13 @@ import com.google.common.collect.Sets;
 import com.google.common.primitives.Bytes;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.IAE;
+import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.server.lookup.namespace.cache.MockNamespaceExtractionCacheManager;
 import org.apache.druid.server.lookup.namespace.cache.NamespaceExtractionCacheManager;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.consumer.OffsetResetStrategy;
+import org.apache.kafka.common.TopicPartition;
 import org.easymock.EasyMock;
 import org.junit.Assert;
 import org.junit.Before;
@@ -42,6 +44,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class KafkaLookupExtractorFactoryTest
@@ -247,7 +254,9 @@ public class KafkaLookupExtractorFactoryTest
   @Test
   public void testStartStop()
   {
-    Consumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+    MockConsumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+    kafkaConsumer.updateBeginningOffsets(Map.of(new TopicPartition(TOPIC, 0), 0L));
+    kafkaConsumer.schedulePollTask(() -> kafkaConsumer.rebalance(List.of(new TopicPartition(TOPIC, 0))));
     EasyMock.replay(cacheManager);
 
     final KafkaLookupExtractorFactory factory = new KafkaLookupExtractorFactory(
@@ -304,6 +313,77 @@ public class KafkaLookupExtractorFactoryTest
   }
 
   @Test
+  public void testStartWaitsForPartitionAssignment() throws Exception
+  {
+    MockConsumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+    kafkaConsumer.updateBeginningOffsets(Map.of(new TopicPartition(TOPIC, 0), 0L));
+    final CountDownLatch allowAssignment = new CountDownLatch(1);
+    kafkaConsumer.schedulePollTask(() -> {});
+    kafkaConsumer.schedulePollTask(() -> {
+      try {
+        allowAssignment.await(10, TimeUnit.SECONDS);
+      }
+      catch (InterruptedException e) {
+        throw new RuntimeException(e);
+      }
+      kafkaConsumer.rebalance(List.of(new TopicPartition(TOPIC, 0)));
+    });
+    EasyMock.replay(cacheManager);
+    final KafkaLookupExtractorFactory factory = new KafkaLookupExtractorFactory(
+        cacheManager,
+        TOPIC,
+        ImmutableMap.of("bootstrap.servers", "localhost"),
+        10_000L,
+        false
+    )
+    {
+      @Override
+      Consumer<String, String> getConsumer()
+      {
+        return kafkaConsumer;
+      }
+    };
+
+    final ExecutorService starter = Execs.singleThreaded("kafka-lookup-start-test-%d");
+    try {
+      final Future<Boolean> started = starter.submit(factory::start);
+      Assert.assertThrows(TimeoutException.class, () -> started.get(500, TimeUnit.MILLISECONDS));
+      allowAssignment.countDown();
+      Assert.assertTrue(started.get(10, TimeUnit.SECONDS));
+    }
+    finally {
+      starter.shutdownNow();
+    }
+    Assert.assertTrue(factory.close());
+    EasyMock.verify(cacheManager);
+  }
+
+  @Test
+  public void testStartTimesOutWithoutPartitionAssignment()
+  {
+    MockConsumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+    EasyMock.replay(cacheManager);
+    final KafkaLookupExtractorFactory factory = new KafkaLookupExtractorFactory(
+        cacheManager,
+        TOPIC,
+        ImmutableMap.of("bootstrap.servers", "localhost"),
+        500L,
+        false
+    )
+    {
+      @Override
+      Consumer<String, String> getConsumer()
+      {
+        return kafkaConsumer;
+      }
+    };
+    Assert.assertFalse(factory.start());
+    Assert.assertTrue(factory.getFuture().isDone());
+    Assert.assertTrue(factory.getFuture().isCancelled());
+    EasyMock.verify(cacheManager);
+  }
+
+  @Test
   public void testStartStopStart()
   {
     Consumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
@@ -329,7 +409,9 @@ public class KafkaLookupExtractorFactoryTest
   @Test
   public void testStartStartStopStop()
   {
-    Consumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+    MockConsumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+    kafkaConsumer.updateBeginningOffsets(Map.of(new TopicPartition(TOPIC, 0), 0L));
+    kafkaConsumer.schedulePollTask(() -> kafkaConsumer.rebalance(List.of(new TopicPartition(TOPIC, 0))));
     EasyMock.replay(cacheManager);
     final KafkaLookupExtractorFactory factory = new KafkaLookupExtractorFactory(
         cacheManager,

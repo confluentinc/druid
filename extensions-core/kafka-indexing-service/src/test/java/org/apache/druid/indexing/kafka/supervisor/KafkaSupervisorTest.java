@@ -27,7 +27,6 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
-import org.apache.curator.test.TestingCluster;
 import org.apache.druid.data.input.InputFormat;
 import org.apache.druid.data.input.impl.DimensionSchema;
 import org.apache.druid.data.input.impl.JsonInputFormat;
@@ -167,7 +166,6 @@ public class KafkaSupervisorTest extends EasyMockSupport
   private static final Period TEST_HTTP_TIMEOUT = new Period("PT10S");
   private static final Period TEST_SHUTDOWN_TIMEOUT = new Period("PT80S");
 
-  private static TestingCluster zkServer;
   private static TestBroker kafkaServer;
   private static String kafkaHost;
   private static DataSchema dataSchema;
@@ -221,22 +219,18 @@ public class KafkaSupervisorTest extends EasyMockSupport
   @BeforeClass
   public static void setupClass() throws Exception
   {
-    zkServer = new TestingCluster(1);
-    zkServer.start();
-
     kafkaServer = new TestBroker(
-        zkServer.getConnectString(),
-        null,
-        1,
         ImmutableMap.of(
             "num.partitions",
             String.valueOf(NUM_PARTITIONS),
             "auto.create.topics.enable",
-            String.valueOf(false)
+            String.valueOf(false),
+            "log.message.timestamp.after.max.ms",
+            String.valueOf(Long.MAX_VALUE)
         )
     );
     kafkaServer.start();
-    kafkaHost = StringUtils.format("localhost:%d", kafkaServer.getPort());
+    kafkaHost = kafkaServer.getBootstrapServers();
 
     dataSchema = getDataSchema(DATASOURCE);
   }
@@ -274,9 +268,6 @@ public class KafkaSupervisorTest extends EasyMockSupport
   {
     kafkaServer.close();
     kafkaServer = null;
-
-    zkServer.stop();
-    zkServer = null;
   }
 
   @Test
