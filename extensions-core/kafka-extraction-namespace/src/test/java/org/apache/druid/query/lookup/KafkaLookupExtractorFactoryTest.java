@@ -33,6 +33,7 @@ import org.apache.druid.server.lookup.namespace.cache.NamespaceExtractionCacheMa
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.consumer.OffsetResetStrategy;
+import org.apache.kafka.common.TopicPartition;
 import org.easymock.EasyMock;
 import org.junit.Assert;
 import org.junit.Before;
@@ -247,7 +248,9 @@ public class KafkaLookupExtractorFactoryTest
   @Test
   public void testStartStop()
   {
-    Consumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+    MockConsumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+    kafkaConsumer.updateBeginningOffsets(Map.of(new TopicPartition(TOPIC, 0), 0L));
+    kafkaConsumer.schedulePollTask(() -> kafkaConsumer.rebalance(List.of(new TopicPartition(TOPIC, 0))));
     EasyMock.replay(cacheManager);
 
     final KafkaLookupExtractorFactory factory = new KafkaLookupExtractorFactory(
@@ -329,7 +332,9 @@ public class KafkaLookupExtractorFactoryTest
   @Test
   public void testStartStartStopStop()
   {
-    Consumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+    MockConsumer<String, String> kafkaConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+    kafkaConsumer.updateBeginningOffsets(Map.of(new TopicPartition(TOPIC, 0), 0L));
+    kafkaConsumer.schedulePollTask(() -> kafkaConsumer.rebalance(List.of(new TopicPartition(TOPIC, 0))));
     EasyMock.replay(cacheManager);
     final KafkaLookupExtractorFactory factory = new KafkaLookupExtractorFactory(
         cacheManager,

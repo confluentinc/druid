@@ -22,7 +22,6 @@ package org.apache.druid.indexing.kafka;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
-import org.apache.curator.test.TestingCluster;
 import org.apache.druid.client.indexing.SamplerResponse;
 import org.apache.druid.client.indexing.SamplerSpec;
 import org.apache.druid.data.input.impl.DimensionsSpec;
@@ -105,7 +104,6 @@ public class KafkaSamplerSpecTest extends InitializedNullHandlingTest
                 .withTimestamp(new TimestampSpec("kafka.timestamp", "iso", null))
                 .build();
 
-  private static TestingCluster zkServer;
   private static TestBroker kafkaServer;
 
   private static List<ProducerRecord<byte[], byte[]>> generateRecords(String topic)
@@ -123,10 +121,7 @@ public class KafkaSamplerSpecTest extends InitializedNullHandlingTest
   @BeforeClass
   public static void setupClass() throws Exception
   {
-    zkServer = new TestingCluster(1);
-    zkServer.start();
-
-    kafkaServer = new TestBroker(zkServer.getConnectString(), null, 1, ImmutableMap.of("num.partitions", "2"));
+    kafkaServer = new TestBroker(ImmutableMap.of("num.partitions", "2"));
     kafkaServer.start();
   }
 
@@ -134,7 +129,6 @@ public class KafkaSamplerSpecTest extends InitializedNullHandlingTest
   public static void tearDownClass() throws Exception
   {
     kafkaServer.close();
-    zkServer.stop();
   }
 
   @Test

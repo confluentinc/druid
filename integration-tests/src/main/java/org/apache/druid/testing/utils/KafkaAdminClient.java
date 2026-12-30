@@ -62,7 +62,7 @@ public class KafkaAdminClient implements StreamAdminClient
   public void deleteStream(String streamName) throws Exception
   {
     DeleteTopicsResult deleteTopicsResult = adminClient.deleteTopics(ImmutableList.of(streamName));
-    deleteTopicsResult.values().get(streamName).get();
+    deleteTopicsResult.topicNameValues().get(streamName).get();
   }
 
   /**
@@ -98,7 +98,7 @@ public class KafkaAdminClient implements StreamAdminClient
   public int getStreamPartitionCount(String streamName) throws Exception
   {
     DescribeTopicsResult result = adminClient.describeTopics(ImmutableList.of(streamName));
-    TopicDescription topicDescription = result.values().get(streamName).get();
+    TopicDescription topicDescription = result.topicNameValues().get(streamName).get();
     return topicDescription.partitions().size();
   }
 

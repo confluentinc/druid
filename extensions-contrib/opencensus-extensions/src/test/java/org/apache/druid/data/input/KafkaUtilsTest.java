@@ -32,6 +32,7 @@ import org.junit.Test;
 
 import java.lang.invoke.MethodHandle;
 import java.nio.ByteBuffer;
+import java.util.Optional;
 
 public class KafkaUtilsTest
 {
@@ -57,7 +58,6 @@ public class KafkaUtilsTest
             0,
             0,
             TimestampType.CREATE_TIME,
-            -1L,
             -1,
             -1,
             null,
@@ -75,7 +75,8 @@ public class KafkaUtilsTest
               {
                 return BYTES;
               }
-            }))
+            })),
+            Optional.empty()
         )
     );
     Assert.assertArrayEquals(BYTES, (byte[]) handle.invoke(input));
