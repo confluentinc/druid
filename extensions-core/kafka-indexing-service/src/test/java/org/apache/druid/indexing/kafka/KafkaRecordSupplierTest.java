@@ -24,7 +24,6 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
-import org.apache.curator.test.TestingCluster;
 import org.apache.druid.data.input.kafka.KafkaRecordEntity;
 import org.apache.druid.data.input.kafka.KafkaTopicPartition;
 import org.apache.druid.indexing.kafka.supervisor.KafkaSupervisorIOConfig;
@@ -79,7 +78,6 @@ public class KafkaRecordSupplierTest
 
   private static String TOPIC = "topic";
   private static int TOPIC_POS_FIX = 0;
-  private static TestingCluster ZK_SERVER;
   private static TestBroker KAFKA_SERVER;
 
   private List<ProducerRecord<byte[], byte[]>> records;
@@ -201,15 +199,7 @@ public class KafkaRecordSupplierTest
   @BeforeClass
   public static void setupClass() throws Exception
   {
-    ZK_SERVER = new TestingCluster(1);
-    ZK_SERVER.start();
-
-    KAFKA_SERVER = new TestBroker(
-        ZK_SERVER.getConnectString(),
-        null,
-        1,
-        ImmutableMap.of("num.partitions", "2")
-    );
+    KAFKA_SERVER = new TestBroker(ImmutableMap.of("num.partitions", "2"));
     KAFKA_SERVER.start();
 
   }
@@ -226,9 +216,6 @@ public class KafkaRecordSupplierTest
   {
     KAFKA_SERVER.close();
     KAFKA_SERVER = null;
-
-    ZK_SERVER.stop();
-    ZK_SERVER = null;
   }
 
   @Test

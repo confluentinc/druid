@@ -20,81 +20,53 @@
 package org.apache.druid.indexing.kafka.test;
 
 import com.google.common.collect.ImmutableMap;
-import kafka.server.KafkaConfig;
-import kafka.server.KafkaServer;
 import org.apache.druid.indexing.kafka.KafkaConsumerConfigs;
-import org.apache.druid.java.util.common.FileUtils;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
-import org.apache.kafka.common.utils.Time;
-import scala.Some;
+import org.testcontainers.kafka.KafkaContainer;
 
-import javax.annotation.Nullable;
 import java.io.Closeable;
-import java.io.File;
-import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class TestBroker implements Closeable
 {
   private static final Random RANDOM = ThreadLocalRandom.current();
-  private final String zookeeperConnect;
-  private final File directory;
-  private final boolean directoryCleanup;
-  private final int id;
+  private static final String KAFKA_IMAGE = "apache/kafka:4.3.2";
+  private static final int KAFKA_PORT = 9092;
   private final Map<String, Object> brokerProps;
 
-  private volatile KafkaServer server;
+  private volatile KafkaContainer server;
 
-  public TestBroker(
-      String zookeeperConnect,
-      @Nullable File directory,
-      int id,
-      Map<String, Object> brokerProps
-  )
+  public TestBroker(Map<String, Object> brokerProps)
   {
-    this.zookeeperConnect = zookeeperConnect;
-    this.directory = directory == null ? FileUtils.createTempDir() : directory;
-    this.directoryCleanup = directory == null;
-    this.id = id;
     this.brokerProps = brokerProps == null ? ImmutableMap.of() : brokerProps;
   }
 
   public void start()
   {
-    final Properties props = new Properties();
-    props.setProperty("zookeeper.connect", zookeeperConnect);
-    props.setProperty("zookeeper.session.timeout.ms", "30000");
-    props.setProperty("zookeeper.connection.timeout.ms", "30000");
-    props.setProperty("log.dirs", directory.toString());
-    props.setProperty("broker.id", String.valueOf(id));
-    props.setProperty("port", String.valueOf(ThreadLocalRandom.current().nextInt(9999) + 10000));
-    props.setProperty("advertised.host.name", "localhost");
-    props.setProperty("transaction.state.log.replication.factor", "1");
-    props.setProperty("offsets.topic.replication.factor", "1");
-    props.setProperty("transaction.state.log.min.isr", "1");
-    props.putAll(brokerProps);
-
-    final KafkaConfig config = new KafkaConfig(props);
-
-    server = new KafkaServer(
-        config,
-        Time.SYSTEM,
-        Some.apply(StringUtils.format("TestingBroker[%d]-", id)),
-        false
-    );
-    server.startup();
+    server = new KafkaContainer(KAFKA_IMAGE);
+    for (Map.Entry<String, Object> entry : brokerProps.entrySet()) {
+      server.withEnv(
+          "KAFKA_" + StringUtils.toUpperCase(entry.getKey()).replace('.', '_'),
+          String.valueOf(entry.getValue())
+      );
+    }
+    server.start();
   }
 
   public int getPort()
   {
-    return server.advertisedListeners().apply(0).port();
+    return server.getMappedPort(KAFKA_PORT);
+  }
+
+  public String getBootstrapServers()
+  {
+    return server.getBootstrapServers();
   }
 
   public KafkaProducer<byte[], byte[]> newProducer()
@@ -128,25 +100,21 @@ public class TestBroker implements Closeable
 
   void commonClientProperties(Map<String, Object> props)
   {
-    props.put("bootstrap.servers", StringUtils.format("localhost:%d", getPort()));
+    props.put("bootstrap.servers", getBootstrapServers());
   }
 
   public Map<String, Object> consumerProperties()
   {
     final Map<String, Object> props = KafkaConsumerConfigs.getConsumerProperties();
-    props.put("bootstrap.servers", StringUtils.format("localhost:%d", getPort()));
+    props.put("bootstrap.servers", getBootstrapServers());
     return props;
   }
 
   @Override
-  public void close() throws IOException
+  public void close()
   {
     if (server != null) {
-      server.shutdown();
-      server.awaitShutdown();
-    }
-    if (directoryCleanup) {
-      FileUtils.deleteDirectory(directory);
+      server.stop();
     }
   }
 }

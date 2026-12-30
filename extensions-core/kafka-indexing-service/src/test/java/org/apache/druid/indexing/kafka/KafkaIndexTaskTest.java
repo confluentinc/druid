@@ -35,7 +35,6 @@ import com.google.common.util.concurrent.AsyncFunction;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
-import org.apache.curator.test.TestingCluster;
 import org.apache.druid.data.input.InputEntity;
 import org.apache.druid.data.input.InputEntityReader;
 import org.apache.druid.data.input.InputFormat;
@@ -175,7 +174,6 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
       "kafka.testheader.", "kafka.key", "kafka.timestamp", "kafka.topic"
   );
 
-  private static TestingCluster zkServer;
   private static TestBroker kafkaServer;
   private static ServiceEmitter emitter;
   private static int topicPostfix;
@@ -277,15 +275,7 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
     emitter.start();
     EmittingLogger.registerEmitter(emitter);
 
-    zkServer = new TestingCluster(1);
-    zkServer.start();
-
-    kafkaServer = new TestBroker(
-        zkServer.getConnectString(),
-        null,
-        1,
-        ImmutableMap.of("num.partitions", "2")
-    );
+    kafkaServer = new TestBroker(ImmutableMap.of("num.partitions", "2"));
     kafkaServer.start();
 
     taskExec = MoreExecutors.listeningDecorator(
@@ -332,9 +322,6 @@ public class KafkaIndexTaskTest extends SeekableStreamIndexTaskTestBase
 
     kafkaServer.close();
     kafkaServer = null;
-
-    zkServer.stop();
-    zkServer = null;
 
     emitter.close();
   }
