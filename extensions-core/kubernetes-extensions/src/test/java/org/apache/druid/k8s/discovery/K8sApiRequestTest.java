@@ -136,6 +136,13 @@ public class K8sApiRequestTest
   }
 
   @Test
+  public void testNamespaceSubresources()
+  {
+    assertRequest("GET", "/api/v1/namespaces/druid/status", "other", "get", "namespaces", "/api/v1/namespaces/{name}/status", false);
+    assertRequest("PUT", "/api/v1/namespaces/druid/finalize", "other", "update", "namespaces", "/api/v1/namespaces/{name}/finalize", false);
+  }
+
+  @Test
   public void testDeleteVerbs()
   {
     assertRequest("DELETE", "/api/v1/namespaces/druid/pods/p1", "discovery", "delete", "pods", "/api/v1/namespaces/{namespace}/pods/{name}", false);

@@ -20,11 +20,13 @@
 
 package org.apache.druid.k8s.discovery;
 
+import com.google.common.collect.ImmutableSet;
 import okhttp3.HttpUrl;
 import okhttp3.Request;
 import org.apache.druid.java.util.common.StringUtils;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Describes a kube-apiserver request for metrics: the client that sent it, its verb (as the apiserver's audit log
@@ -37,6 +39,9 @@ public class K8sApiRequest
   static final String CLIENT_LEADER_ELECTION = "leaderElection";
   static final String CLIENT_OTHER = "other";
   static final String UNKNOWN = "unknown";
+
+  // Subresources of a namespace itself. Anything else after /namespaces/{namespace} is a resource inside it.
+  private static final Set<String> NAMESPACE_SUBRESOURCES = ImmutableSet.of("status", "finalize");
 
   private final String client;
   private final String verb;
@@ -87,7 +92,7 @@ public class K8sApiRequest
     for (int j = 0; j < i; j++) {
       route.append('/').append(segments.get(j));
     }
-    if (i + 2 < size && "namespaces".equals(segments.get(i))) {
+    if (i + 2 < size && "namespaces".equals(segments.get(i)) && !NAMESPACE_SUBRESOURCES.contains(segments.get(i + 2))) {
       route.append("/namespaces/{namespace}");
       i += 2;
     }
