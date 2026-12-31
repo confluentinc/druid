@@ -46,8 +46,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * call.
  *
  * <p>A request is counted when it completes, so its time includes reading the whole response body. Watches stay open
- * until the apiserver or Druid closes them, so {@link K8sWatchInterceptor} counts them instead, once the final
- * response arrives. This listener still reports their retries and connections.
+ * until the apiserver or Druid closes them, so {@link K8sWatchInterceptor} reports them and their retries instead,
+ * once the final response arrives. This listener still reports their connections.
  */
 public class K8sClientEventListener extends EventListener
 {
@@ -66,7 +66,7 @@ public class K8sClientEventListener extends EventListener
   private final ServiceEmitter emitter;
   private final AtomicInteger inflight;
   private final K8sApiRequest request;
-  private final long callStartNanos = System.nanoTime();
+  private long callStartNanos;
   private long secureConnectStartNanos;
   private int requestAttempts;
   private int responseCode = -1;
@@ -90,6 +90,8 @@ public class K8sClientEventListener extends EventListener
   @Override
   public void callStart(Call call)
   {
+    // Not in the constructor: OkHttp creates the listener with the call, which may run later.
+    callStartNanos = System.nanoTime();
     inflight.incrementAndGet();
   }
 
@@ -141,8 +143,8 @@ public class K8sClientEventListener extends EventListener
     inflight.decrementAndGet();
     if (!request.isWatch()) {
       emitRequestMetrics();
+      emitRetries(emitter, request, responseCode, requestAttempts);
     }
-    emitRetries();
   }
 
   @Override
@@ -152,8 +154,8 @@ public class K8sClientEventListener extends EventListener
     if (!request.isWatch()) {
       emitRequestMetrics();
       emitter.emit(requestMetric().setDimension("errorType", errorType(call, ioe)).setMetric(ERROR_COUNT, 1));
+      emitRetries(emitter, request, responseCode, requestAttempts);
     }
-    emitRetries();
   }
 
   @Override
@@ -198,11 +200,13 @@ public class K8sClientEventListener extends EventListener
   /**
    * Counts requests the HTTP client sent more than once for one call: retries after connection failures, redirects
    * and auth challenges.
+   *
+   * @param requestAttempts how many times the request was sent, including the first
    */
-  private void emitRetries()
+  static void emitRetries(ServiceEmitter emitter, K8sApiRequest request, int responseCode, int requestAttempts)
   {
     if (requestAttempts > 1) {
-      emitter.emit(requestMetric().setMetric(RETRY_COUNT, requestAttempts - 1));
+      emitter.emit(requestMetric(request, responseCode).setMetric(RETRY_COUNT, requestAttempts - 1));
     }
   }
 

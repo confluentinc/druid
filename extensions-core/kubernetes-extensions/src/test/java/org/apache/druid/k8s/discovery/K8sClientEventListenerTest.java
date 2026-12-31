@@ -21,6 +21,7 @@
 package org.apache.druid.k8s.discovery;
 
 import com.google.common.collect.ImmutableMap;
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -177,6 +178,58 @@ public class K8sClientEventListenerTest
     emitter.verifyEmitted(K8sClientEventListener.REQUEST_COUNT, ImmutableMap.of("verb", "watch", "code", "200"), 1);
     emitter.verifyValue(K8sClientEventListener.RETRY_COUNT, ImmutableMap.of("verb", "watch"), 1);
     emitter.verifyNotEmitted(K8sClientEventListener.ERROR_COUNT);
+  }
+
+  @Test
+  public void testWatchRetriesAreReportedWhileWatchIsOpen() throws IOException
+  {
+    server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", WATCH_PODS));
+    server.enqueue(new MockResponse().setChunkedBody("{\"type\":\"ADDED\",\"object\":{}}\n", 8));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
+    final Map<String, Object> watchDims = ImmutableMap.of("verb", "watch", "statusClass", "2xx", "code", "200");
+
+    try (Response response = client.newCall(request(WATCH_PODS)).execute()) {
+      Assert.assertEquals(1, inflight.get());
+      emitter.verifyValue(K8sClientEventListener.RETRY_COUNT, watchDims, 1);
+      response.body().string();
+    }
+
+    // Closing the watch does not report them again.
+    Assert.assertEquals(0, inflight.get());
+    emitter.verifyEmitted(K8sClientEventListener.RETRY_COUNT, 1);
+  }
+
+  @Test
+  public void testFailedWatchReportsItsRetries() throws IOException
+  {
+    // Sent twice, then the second redirect's target refuses the connection.
+    server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", WATCH_PODS));
+    server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", closedServerUrl(WATCH_PODS)));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
+
+    Assert.assertThrows(IOException.class, () -> execute(client, WATCH_PODS));
+
+    emitter.verifyEmitted(K8sClientEventListener.RETRY_COUNT, 1);
+    emitter.verifyValue(K8sClientEventListener.RETRY_COUNT, ImmutableMap.of("verb", "watch", "code", "error"), 1);
+  }
+
+  @Test
+  public void testRequestTimeExcludesDelayBeforeExecution() throws Exception
+  {
+    server.enqueue(new MockResponse().setBody("{}"));
+    server.enqueue(new MockResponse().setBody("{}"));
+    final OkHttpClient client = buildClient(new K8sApiClientConfig(null, null, null));
+    execute(client, LIST_PODS);
+    emitter.flush();
+
+    final Call call = client.newCall(request(LIST_PODS));
+    Thread.sleep(1_000);
+    try (Response response = call.execute()) {
+      response.body().string();
+    }
+
+    final long millis = emitter.getMetricValues(K8sClientEventListener.REQUEST_TIME, null).get(0).longValue();
+    Assert.assertTrue("request time " + millis, millis < 1_000);
   }
 
   @Test

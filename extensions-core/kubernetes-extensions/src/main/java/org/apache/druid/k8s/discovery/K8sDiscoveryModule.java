@@ -133,6 +133,7 @@ public class K8sDiscoveryModule implements DruidModule
                      .readTimeout(clientConfig.getReadTimeout().getMillis(), TimeUnit.MILLISECONDS)
                      .writeTimeout(clientConfig.getWriteTimeout().getMillis(), TimeUnit.MILLISECONDS)
                      .addInterceptor(new K8sWatchInterceptor(emitter))
+                     .addNetworkInterceptor(new K8sWatchInterceptor.AttemptCounter())
                      .eventListenerFactory(K8sClientEventListener.factory(emitter, inflight))
                      .build();
   }
